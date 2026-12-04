@@ -140,6 +140,7 @@ return [
     'firewall_ruleset_confirm' => 'Bu kural seti uygulansın mı?',
     'firewall_ruleset_required' => 'Lütfen bir kural seti seçin.',
     'firewall_unknown' => 'Bu firewall değişikliği yapılamaz.',
+    'firewall_changed' => 'Firewall kuralları bu sırada değişti. Sayfayı yenileyip tekrar deneyin.',
     'ssh_keys' => 'SSH anahtarları',
     'ssh_keys_intro' => 'root (Windows\'ta Administrator) olarak giriş yapabilen anahtarlar. Silinen anahtar sunucudan da kaldırılır; sunucunun içinde kendiniz eklediğiniz anahtarlar listelenmez ve kalır.',
     'ssh_keys_none' => 'SSH anahtarı yok.',
