@@ -168,9 +168,9 @@ class ApiClient
     /**
      * @return array<string, mixed> the queued task
      */
-    public function power(string $id, string $action): array
+    public function power(string $id, string $action, ?string $idempotencyKey = null): array
     {
-        return $this->dataOf($this->request('POST', '/servers/' . rawurlencode($id) . '/power', ['action' => $action]));
+        return $this->dataOf($this->request('POST', '/servers/' . rawurlencode($id) . '/power', ['action' => $action], $idempotencyKey));
     }
 
     /**
@@ -189,7 +189,7 @@ class ApiClient
      * @param string|null $app an app installed on the new system (docs/adr/0016 §5), with its defaults
      * @return array<string, mixed> the queued task
      */
-    public function reinstall(string $id, string $osTemplate, ?array $sshKeys, ?string $app = null): array
+    public function reinstall(string $id, string $osTemplate, ?array $sshKeys, ?string $app = null, ?string $idempotencyKey = null): array
     {
         $body = ['os_template' => $osTemplate];
 
@@ -201,20 +201,20 @@ class ApiClient
             $body['app'] = $app;
         }
 
-        return $this->dataOf($this->request('POST', '/servers/' . rawurlencode($id) . '/reinstall', $body));
+        return $this->dataOf($this->request('POST', '/servers/' . rawurlencode($id) . '/reinstall', $body, $idempotencyKey));
     }
 
     /**
      * @param string|null $password the new password, or null for a random one
      * @return array<string, mixed> the queued task
      */
-    public function resetPassword(string $id, ?string $password): array
+    public function resetPassword(string $id, ?string $password, ?string $idempotencyKey = null): array
     {
         if ($password !== null) {
             $this->addSecret($password);
         }
 
-        return $this->dataOf($this->request('POST', '/servers/' . rawurlencode($id) . '/password', $password === null ? [] : ['root_password' => $password]));
+        return $this->dataOf($this->request('POST', '/servers/' . rawurlencode($id) . '/password', $password === null ? [] : ['root_password' => $password], $idempotencyKey));
     }
 
     /**
@@ -254,9 +254,9 @@ class ApiClient
     /**
      * @return array<string, mixed>
      */
-    public function setRdns(string $id, string $address, ?string $hostname): array
+    public function setRdns(string $id, string $address, ?string $hostname, ?string $idempotencyKey = null): array
     {
-        return $this->dataOf($this->request('POST', '/servers/' . rawurlencode($id) . '/rdns', ['address' => $address, 'hostname' => $hostname]));
+        return $this->dataOf($this->request('POST', '/servers/' . rawurlencode($id) . '/rdns', ['address' => $address, 'hostname' => $hostname], $idempotencyKey));
     }
 
     /**
@@ -295,18 +295,18 @@ class ApiClient
      *
      * @return array<string, mixed> the entitlement
      */
-    public function grantEntitlement(string $id, string $app, ?string $reference): array
+    public function grantEntitlement(string $id, string $app, ?string $reference, ?string $idempotencyKey = null): array
     {
-        return $this->dataOf($this->request('POST', '/servers/' . rawurlencode($id) . '/app-entitlements', ['app' => $app, 'reference' => $reference]));
+        return $this->dataOf($this->request('POST', '/servers/' . rawurlencode($id) . '/app-entitlements', ['app' => $app, 'reference' => $reference], $idempotencyKey));
     }
 
     /**
      * Revoke the right to install a paid app; false when the server had none.
      */
-    public function revokeEntitlement(string $id, string $app): bool
+    public function revokeEntitlement(string $id, string $app, ?string $idempotencyKey = null): bool
     {
         try {
-            $this->request('DELETE', '/servers/' . rawurlencode($id) . '/app-entitlements/' . rawurlencode($app));
+            $this->request('DELETE', '/servers/' . rawurlencode($id) . '/app-entitlements/' . rawurlencode($app), null, $idempotencyKey);
         } catch (ApiException $e) {
             if ($e->status() === 404) {
                 return false;

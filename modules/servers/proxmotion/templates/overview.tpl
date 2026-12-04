@@ -149,16 +149,34 @@
             <div class="btn-toolbar" role="toolbar">
                 <div class="btn-group" role="group">
                     {if $server.power != 'running'}
-                        <a href="{$pmxAction}Start" class="btn btn-success">{$pmx.lang.start|escape}</a>
+                        <form method="post" action="{$pmxAction}Start" style="display: inline;">
+                            <input type="hidden" name="token" value="{$token}">
+                            <button type="submit" class="btn btn-success">{$pmx.lang.start|escape}</button>
+                        </form>
                     {else}
-                        <a href="{$pmxAction}Reboot" class="btn btn-default">{$pmx.lang.reboot|escape}</a>
-                        <a href="{$pmxAction}Shutdown" class="btn btn-default">{$pmx.lang.shutdown|escape}</a>
-                        <a href="{$pmxAction}Stop" class="btn btn-danger" onclick="return confirm('{$pmx.lang.stop_confirm|escape:'javascript'}');">{$pmx.lang.stop|escape}</a>
+                        <form method="post" action="{$pmxAction}Reboot" style="display: inline;">
+                            <input type="hidden" name="token" value="{$token}">
+                            <button type="submit" class="btn btn-default">{$pmx.lang.reboot|escape}</button>
+                        </form>
+                        <form method="post" action="{$pmxAction}Shutdown" style="display: inline;">
+                            <input type="hidden" name="token" value="{$token}">
+                            <button type="submit" class="btn btn-default">{$pmx.lang.shutdown|escape}</button>
+                        </form>
+                        <form method="post" action="{$pmxAction}Stop" style="display: inline;" onsubmit="return confirm('{$pmx.lang.stop_confirm|escape:'javascript'}');">
+                            <input type="hidden" name="token" value="{$token}">
+                            <button type="submit" class="btn btn-danger">{$pmx.lang.stop|escape}</button>
+                        </form>
                     {/if}
                 </div>
                 <div class="btn-group" role="group">
-                    <a href="{$pmxAction}Console" class="btn btn-primary" target="_blank" rel="noopener">{$pmx.lang.console|escape}</a>
-                    <a href="{$pmxAction}ResetPassword" class="btn btn-default" onclick="return confirm('{$pmx.lang.reset_password_confirm|escape:'javascript'}');">{$pmx.lang.reset_password|escape}</a>
+                    <form method="post" action="{$pmxAction}Console" target="_blank" rel="noopener" style="display: inline;">
+                        <input type="hidden" name="token" value="{$token}">
+                        <button type="submit" class="btn btn-primary">{$pmx.lang.console|escape}</button>
+                    </form>
+                    <form method="post" action="{$pmxAction}ResetPassword" style="display: inline;" onsubmit="return confirm('{$pmx.lang.reset_password_confirm|escape:'javascript'}');">
+                        <input type="hidden" name="token" value="{$token}">
+                        <button type="submit" class="btn btn-default">{$pmx.lang.reset_password|escape}</button>
+                    </form>
                 </div>
             </div>
 
@@ -177,6 +195,7 @@
                 <form method="post" action="{$pmxAction}Firewall" class="form-inline" style="margin-bottom: 10px;"{if !$firewall.blocks} onsubmit="return confirm('{$pmx.lang.firewall_block_confirm|escape:'javascript'}');"{/if}>
                     <input type="hidden" name="token" value="{$token}">
                     <input type="hidden" name="op" value="policy">
+                    <input type="hidden" name="state_hash" value="{$firewall.hash|escape}">
                     <input type="hidden" name="default_policy" value="{if $firewall.blocks}accept{else}drop{/if}">
                     <button type="submit" class="btn btn-{if $firewall.blocks}default{else}primary{/if} btn-sm">{if $firewall.blocks}{$pmx.lang.firewall_allow_rest|escape}{else}{$pmx.lang.firewall_block_rest|escape}{/if}</button>
                 </form>
@@ -206,6 +225,7 @@
                                             <input type="hidden" name="token" value="{$token}">
                                             <input type="hidden" name="op" value="up">
                                             <input type="hidden" name="index" value="{$rule.index|escape}">
+                                            <input type="hidden" name="state_hash" value="{$firewall.hash|escape}">
                                             <button type="submit" class="btn btn-default btn-xs">{$pmx.lang.firewall_up|escape}</button>
                                         </form>
                                     {/if}
@@ -214,6 +234,7 @@
                                             <input type="hidden" name="token" value="{$token}">
                                             <input type="hidden" name="op" value="down">
                                             <input type="hidden" name="index" value="{$rule.index|escape}">
+                                            <input type="hidden" name="state_hash" value="{$firewall.hash|escape}">
                                             <button type="submit" class="btn btn-default btn-xs">{$pmx.lang.firewall_down|escape}</button>
                                         </form>
                                     {/if}
@@ -221,6 +242,7 @@
                                         <input type="hidden" name="token" value="{$token}">
                                         <input type="hidden" name="op" value="delete">
                                         <input type="hidden" name="index" value="{$rule.index|escape}">
+                                        <input type="hidden" name="state_hash" value="{$firewall.hash|escape}">
                                         <button type="submit" class="btn btn-danger btn-xs">{$pmx.lang.firewall_delete|escape}</button>
                                     </form>
                                 </td>
@@ -234,6 +256,7 @@
                 <form method="post" action="{$pmxAction}Firewall" class="form-inline" style="margin-bottom: 10px;">
                     <input type="hidden" name="token" value="{$token}">
                     <input type="hidden" name="op" value="add">
+                    <input type="hidden" name="state_hash" value="{$firewall.hash|escape}">
                     <select name="rule_action" class="form-control input-sm" aria-label="{$pmx.lang.firewall_action|escape}">
                         <option value="accept">{$pmx.lang.firewall_allow|escape}</option>
                         <option value="drop">{$pmx.lang.firewall_block|escape}</option>

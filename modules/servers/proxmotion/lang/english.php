@@ -140,6 +140,7 @@ return [
     'firewall_ruleset_confirm' => 'Apply this rule set?',
     'firewall_ruleset_required' => 'Please choose a rule set.',
     'firewall_unknown' => 'This firewall change is not possible.',
+    'firewall_changed' => 'The firewall rules changed in the meantime. Reload the page and try again.',
     'ssh_keys' => 'SSH keys',
     'ssh_keys_intro' => 'Keys that can log in as root (Administrator on Windows). Deleting one removes it from the server; keys you added inside the server yourself are not listed and stay.',
     'ssh_keys_none' => 'No SSH keys.',

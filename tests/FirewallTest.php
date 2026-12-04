@@ -159,4 +159,14 @@ class FirewallTest extends ModuleTestCase
             $this->assertStringContainsString('Enter a port or a range such as 1000-2000.', $e->describe());
         }
     }
+
+    public function test_a_stale_state_hash_refuses_to_overwrite_firewall_changes()
+    {
+        $this->hasFirewall();
+
+        $result = $this->module()->firewall(['op' => 'delete', 'index' => '0', 'state_hash' => str_repeat('0', 64)]);
+
+        $this->assertSame('The firewall rules changed in the meantime. Reload the page and try again.', $result);
+        $this->assertNotContains('PUT /servers/' . self::SERVER_ID . '/firewall', $this->api->sent());
+    }
 }

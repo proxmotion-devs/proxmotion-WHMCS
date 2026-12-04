@@ -217,7 +217,7 @@ class Module
         }
 
         $server = $this->requireActiveServer();
-        $this->client->resetPassword((string) $server['id'], $password);
+        $this->client->resetPassword((string) $server['id'], $password, $this->idempotencyKey('password'));
 
         return 'success';
     }
@@ -264,7 +264,7 @@ class Module
     public function power(string $action): string
     {
         $server = $this->requireActiveServer();
-        $this->client->power((string) $server['id'], $action);
+        $this->client->power((string) $server['id'], $action, $this->idempotencyKey('power-' . $action));
 
         return 'success';
     }
@@ -285,7 +285,7 @@ class Module
     public function resetPassword(): string
     {
         $server = $this->requireActiveServer();
-        $task = $this->client->resetPassword((string) $server['id'], null);
+        $task = $this->client->resetPassword((string) $server['id'], null, $this->idempotencyKey('password'));
 
         if ($this->waitFor($task)) {
             $this->storePassword($this->client->fetchPassword((string) $server['id']));
@@ -336,7 +336,7 @@ class Module
         $id = (string) $server['id'];
 
         // The new system keeps the server's keys (docs/adr/0049); a typed key joins them.
-        $this->client->reinstall($id, $osTemplate, $sshKey === '' ? null : $this->keysWith($id, $sshKey), $app === '' ? null : $app);
+        $this->client->reinstall($id, $osTemplate, $sshKey === '' ? null : $this->keysWith($id, $sshKey), $app === '' ? null : $app, $this->idempotencyKey('reinstall'));
 
         return 'success';
     }
@@ -401,7 +401,7 @@ class Module
         $server = $this->requireActiveServer();
         $hostname = isset($input['hostname']) ? trim((string) $input['hostname']) : '';
 
-        $this->client->setRdns((string) $server['id'], isset($input['address']) ? (string) $input['address'] : '', $hostname === '' ? null : $hostname);
+        $this->client->setRdns((string) $server['id'], isset($input['address']) ? (string) $input['address'] : '', $hostname === '' ? null : $hostname, $this->idempotencyKey('rdns'));
 
         return 'success';
     }
@@ -485,6 +485,12 @@ class Module
         $firewall = $this->client->firewall($id);
         $policy = self::policyOf($firewall);
         $rules = self::firewallRules($firewall);
+
+        if (isset($input['state_hash']) && is_string($input['state_hash']) && $input['state_hash'] !== ''
+            && !hash_equals(self::firewallStateHash($policy, $rules), $input['state_hash'])) {
+            return $this->lang->get('firewall_changed');
+        }
+
         $index = isset($input['index']) && is_numeric($input['index']) ? (int) $input['index'] : -1;
 
         if ($op === 'policy') {
@@ -979,7 +985,7 @@ class Module
             return null;
         }
 
-        $this->client->grantEntitlement((string) $this->requireServer()['id'], $addons[$addonId], 'whmcs-addon-' . $serviceAddonId);
+        $this->client->grantEntitlement((string) $this->requireServer()['id'], $addons[$addonId], 'whmcs-addon-' . $serviceAddonId, $this->idempotencyKey('entitlement-grant-' . $addonId));
 
         return $addons[$addonId];
     }
@@ -1002,7 +1008,7 @@ class Module
 
         // Without a server (terminated) there is nothing left to revoke.
         if ($server !== null) {
-            $this->client->revokeEntitlement((string) $server['id'], $addons[$addonId]);
+            $this->client->revokeEntitlement((string) $server['id'], $addons[$addonId], $this->idempotencyKey('entitlement-revoke-' . $addonId));
         }
 
         return $addons[$addonId];
@@ -1327,9 +1333,11 @@ class Module
      */
     private function presentFirewall(array $firewall, array $rulesets): array
     {
+        $policy = self::policyOf($firewall);
+        $rawRules = self::firewallRules($firewall);
         $rules = [];
 
-        foreach (self::firewallRules($firewall) as $index => $rule) {
+        foreach ($rawRules as $index => $rule) {
             $rules[] = [
                 'index' => $index,
                 'action' => $this->lang->get($rule['action'] === 'drop' ? 'firewall_block' : 'firewall_allow'),
@@ -1356,7 +1364,8 @@ class Module
         }
 
         return [
-            'blocks' => self::policyOf($firewall) === 'drop',
+            'blocks' => $policy === 'drop',
+            'hash' => self::firewallStateHash($policy, $rawRules),
             'rules' => $rules,
             'appRules' => $apps,
             'rulesets' => array_map(function (array $ruleset) {
@@ -1367,6 +1376,14 @@ class Module
                 ];
             }, $rulesets),
         ];
+    }
+
+    /**
+     * @param list<array<string, mixed>> $rules
+     */
+    private static function firewallStateHash(string $policy, array $rules): string
+    {
+        return hash('sha256', (string) json_encode(['policy' => $policy, 'rules' => $rules]));
     }
 
     /**
@@ -1743,12 +1760,14 @@ class Module
                 continue;
             }
 
+            $value = isset($output['value']) && is_string($output['value']) ? $output['value'] : null;
+
             $outputs[] = [
                 'key' => (string) $output['key'],
                 'label' => $this->text(isset($output['label']) ? $output['label'] : null, (string) $output['key']),
                 'file' => ($output['type'] ?? null) === 'file',
-                'url' => ($output['type'] ?? null) === 'url',
-                'value' => isset($output['value']) && is_string($output['value']) ? $output['value'] : null,
+                'url' => ($output['type'] ?? null) === 'url' && $value !== null && preg_match('/^https?:\/\//i', $value) === 1,
+                'value' => $value,
                 'filename' => isset($output['filename']) && is_string($output['filename']) ? $output['filename'] : null,
             ];
         }

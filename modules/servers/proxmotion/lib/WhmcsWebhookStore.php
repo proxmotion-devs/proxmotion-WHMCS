@@ -31,16 +31,21 @@ class WhmcsWebhookStore implements WebhookStore
     public function claimEvent(string $eventId): bool
     {
         $this->createEventsTable();
+        $key = self::eventKey($eventId);
 
         Capsule::table(self::EVENTS_TABLE)
             ->where('received_at', '<', date('Y-m-d H:i:s', time() - self::KEEP_EVENTS_DAYS * 86400))
             ->delete();
 
         try {
-            Capsule::table(self::EVENTS_TABLE)->insert(['event_id' => $eventId, 'received_at' => date('Y-m-d H:i:s')]);
+            Capsule::table(self::EVENTS_TABLE)->insert(['event_id' => $key, 'received_at' => date('Y-m-d H:i:s')]);
         } catch (Exception $e) {
-            // The primary key: this id was already received.
-            return false;
+            // Only treat the failure as a repeat when the primary key is actually present.
+            if (Capsule::table(self::EVENTS_TABLE)->where('event_id', $key)->first() !== null) {
+                return false;
+            }
+
+            throw $e;
         }
 
         return true;
@@ -48,7 +53,12 @@ class WhmcsWebhookStore implements WebhookStore
 
     public function releaseEvent(string $eventId): void
     {
-        Capsule::table(self::EVENTS_TABLE)->where('event_id', $eventId)->delete();
+        Capsule::table(self::EVENTS_TABLE)->where('event_id', self::eventKey($eventId))->delete();
+    }
+
+    private static function eventKey(string $eventId): string
+    {
+        return strlen($eventId) > 64 ? hash('sha256', $eventId) : $eventId;
     }
 
     public function service(int $serviceId, array $serverIds): ?array
