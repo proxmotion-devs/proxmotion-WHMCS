@@ -80,7 +80,8 @@ class WebhookReceiver
 
         $event = json_decode($body, true);
 
-        if (!is_array($event) || !isset($event['id'], $event['event']) || !is_string($event['id']) || !is_string($event['event'])) {
+        if (!is_array($event) || !isset($event['id'], $event['event']) || !is_string($event['id']) || !is_string($event['event'])
+            || trim($event['id']) === '' || trim($event['event']) === '') {
             return $this->reject($body, 400, 'The body is not a Proxmotion event.');
         }
 
@@ -148,9 +149,12 @@ class WebhookReceiver
         }
 
         $serverIds = [];
+        $serversById = [];
 
         foreach ($servers as $server) {
-            $serverIds[] = (int) $server['serverid'];
+            $id = (int) $server['serverid'];
+            $serverIds[] = $id;
+            $serversById[$id] = $server;
         }
 
         $service = $this->store->service((int) $externalId, $serverIds);
@@ -159,16 +163,17 @@ class WebhookReceiver
             return 'Ignored: service #' . $externalId . ' is not on a Proxmotion server with this signing secret.';
         }
 
+        $targetServer = isset($serversById[$service['server_id']]) ? $serversById[$service['server_id']] : $servers[0];
         $hostname = isset($data['server']['hostname']) ? (string) $data['server']['hostname'] : '';
         $error = isset($data['task']['error']) && is_string($data['task']['error']) ? $data['task']['error'] : '';
 
         switch ($event['event']) {
             case 'server.provisioned':
-                return $this->provisioned($service, $this->current($servers[0], $service));
+                return $this->provisioned($service, $this->current($targetServer, $service));
             case 'server.suspended':
-                return $this->changeStatus($service, $this->current($servers[0], $service), 'suspended', 'Active', 'Suspended');
+                return $this->changeStatus($service, $this->current($targetServer, $service), 'suspended', 'Active', 'Suspended');
             case 'server.unsuspended':
-                return $this->changeStatus($service, $this->current($servers[0], $service), 'active', 'Suspended', 'Active');
+                return $this->changeStatus($service, $this->current($targetServer, $service), 'active', 'Suspended', 'Active');
             case 'server.terminated':
                 return $this->terminated($service, $hostname);
             case 'server.failed':
@@ -287,7 +292,7 @@ class WebhookReceiver
 
     private function notifyAdmins(string $subject, string $message): void
     {
-        $this->localApi('SendAdminEmail', ['customsubject' => $subject, 'custommessage' => htmlspecialchars($message), 'type' => 'account']);
+        $this->localApi('SendAdminEmail', ['customsubject' => $subject, 'custommessage' => htmlspecialchars($message, ENT_QUOTES, 'UTF-8'), 'type' => 'account']);
     }
 
     /**

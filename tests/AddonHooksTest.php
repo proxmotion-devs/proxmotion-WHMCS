@@ -88,4 +88,16 @@ class AddonHooksTest extends ModuleTestCase
         $this->assertCount(1, $this->store->logged);
         $this->assertStringStartsWith('Proxmotion: could not grant the paid app of addon #12 for service #42: ', $this->store->logged[0]['message']);
     }
+
+    public function test_cancelling_keeps_entitlement_when_another_active_addon_maps_to_the_same_app()
+    {
+        $this->serviceHas($this->server());
+        $this->store->params = $this->params(['configoption6' => "12=cpanel\n15=cpanel"]);
+        $this->store->activeAddons = [42 => [501 => 12, 505 => 15]];
+
+        $this->hooks()->ended(['id' => 501, 'userid' => 7, 'serviceid' => 42, 'addonid' => 12]);
+
+        $this->assertNotContains('DELETE /servers/' . self::SERVER_ID . '/app-entitlements/cpanel', $this->api->sent());
+        $this->assertSame([], $this->store->logged);
+    }
 }
