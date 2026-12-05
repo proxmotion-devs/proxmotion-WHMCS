@@ -151,6 +151,31 @@ function proxmotion_run(array $params, callable $command): string
 }
 
 /**
+ * Runs a state-changing client area action: outside the admin area and
+ * WHMCS's API (ModuleCustom), only POST requests carrying a valid WHMCS CSRF
+ * token are accepted.
+ *
+ * @param array<string, mixed> $params
+ * @param callable(Module): string $command
+ */
+function proxmotion_runClientPost(array $params, callable $command): string
+{
+    if (!defined('ADMINAREA') && !defined('APICALL')) {
+        $method = isset($_SERVER['REQUEST_METHOD']) ? strtoupper((string) $_SERVER['REQUEST_METHOD']) : 'GET';
+
+        if ($method !== 'POST') {
+            return Module::fromParams($params)->lang()->get('invalid_request');
+        }
+
+        if (function_exists('check_token')) {
+            check_token('WHMCS.default');
+        }
+    }
+
+    return proxmotion_run($params, $command);
+}
+
+/**
  * @param array<string, mixed> $params
  * @return array{success: bool, error: string}
  */
@@ -160,6 +185,8 @@ function proxmotion_TestConnection(array $params)
         return Module::fromParams($params)->testConnection();
     } catch (ApiException $e) {
         return ['success' => false, 'error' => $e->describe()];
+    } catch (Exception $e) {
+        return ['success' => false, 'error' => $e->getMessage()];
     }
 }
 
@@ -256,7 +283,7 @@ function proxmotion_ClientAreaAllowedFunctions()
  */
 function proxmotion_Firewall(array $params): string
 {
-    return proxmotion_run($params, function (Module $module) {
+    return proxmotion_runClientPost($params, function (Module $module) {
         return $module->firewall($_POST);
     });
 }
@@ -268,7 +295,7 @@ function proxmotion_Firewall(array $params): string
  */
 function proxmotion_SshKeys(array $params): string
 {
-    return proxmotion_run($params, function (Module $module) {
+    return proxmotion_runClientPost($params, function (Module $module) {
         return $module->sshKeys($_POST);
     });
 }
@@ -280,7 +307,7 @@ function proxmotion_SshKeys(array $params): string
  */
 function proxmotion_Snapshots(array $params): string
 {
-    return proxmotion_run($params, function (Module $module) {
+    return proxmotion_runClientPost($params, function (Module $module) {
         return $module->snapshots($_POST);
     });
 }
@@ -292,7 +319,7 @@ function proxmotion_Snapshots(array $params): string
  */
 function proxmotion_Backups(array $params): string
 {
-    return proxmotion_run($params, function (Module $module) {
+    return proxmotion_runClientPost($params, function (Module $module) {
         return $module->backups($_POST);
     });
 }
@@ -302,7 +329,7 @@ function proxmotion_Backups(array $params): string
  */
 function proxmotion_UninstallApp(array $params): string
 {
-    return proxmotion_run($params, function (Module $module) {
+    return proxmotion_runClientPost($params, function (Module $module) {
         return $module->uninstallApp($_POST);
     });
 }
@@ -312,7 +339,7 @@ function proxmotion_UninstallApp(array $params): string
  */
 function proxmotion_UpgradeApp(array $params): string
 {
-    return proxmotion_run($params, function (Module $module) {
+    return proxmotion_runClientPost($params, function (Module $module) {
         return $module->upgradeApp($_POST);
     });
 }
@@ -322,7 +349,7 @@ function proxmotion_UpgradeApp(array $params): string
  */
 function proxmotion_RunAppAction(array $params): string
 {
-    return proxmotion_run($params, function (Module $module) {
+    return proxmotion_runClientPost($params, function (Module $module) {
         return $module->runAppAction($_POST);
     });
 }
@@ -332,7 +359,7 @@ function proxmotion_RunAppAction(array $params): string
  */
 function proxmotion_InstallApp(array $params): string
 {
-    return proxmotion_run($params, function (Module $module) {
+    return proxmotion_runClientPost($params, function (Module $module) {
         return $module->installApp($_POST);
     });
 }
@@ -342,7 +369,7 @@ function proxmotion_InstallApp(array $params): string
  */
 function proxmotion_RetryApp(array $params): string
 {
-    return proxmotion_run($params, function (Module $module) {
+    return proxmotion_runClientPost($params, function (Module $module) {
         return $module->retryApp($_POST);
     });
 }
@@ -352,7 +379,7 @@ function proxmotion_RetryApp(array $params): string
  */
 function proxmotion_CancelApp(array $params): string
 {
-    return proxmotion_run($params, function (Module $module) {
+    return proxmotion_runClientPost($params, function (Module $module) {
         return $module->cancelApp($_POST);
     });
 }
@@ -368,19 +395,20 @@ function proxmotion_DownloadAppFile(array $params): string
     $file = null;
     $error = proxmotion_run($params, function (Module $module) use (&$file) {
         $file = $module->appFile(
-            isset($_GET['installation']) ? (string) $_GET['installation'] : '',
-            isset($_GET['output']) ? (string) $_GET['output'] : '',
-            isset($_GET['run']) ? (string) $_GET['run'] : ''
+            isset($_GET['installation']) && is_scalar($_GET['installation']) ? (string) $_GET['installation'] : '',
+            isset($_GET['output']) && is_scalar($_GET['output']) ? (string) $_GET['output'] : '',
+            isset($_GET['run']) && is_scalar($_GET['run']) ? (string) $_GET['run'] : ''
         );
 
         return 'success';
     });
 
     if ($error !== 'success' || $file === null) {
-        return $error !== 'success' ? $error : 'The file is not available.';
+        return $error !== 'success' ? $error : Module::fromParams($params)->lang()->get('file_unavailable');
     }
 
     header('Content-Type: application/octet-stream');
+    header('X-Content-Type-Options: nosniff');
     header('Content-Disposition: attachment; filename="' . $file['filename'] . '"');
     header('Content-Length: ' . strlen($file['content']));
     header('Cache-Control: no-store');
@@ -393,7 +421,7 @@ function proxmotion_DownloadAppFile(array $params): string
  */
 function proxmotion_Start(array $params): string
 {
-    return proxmotion_run($params, function (Module $module) {
+    return proxmotion_runClientPost($params, function (Module $module) {
         return $module->power('start');
     });
 }
@@ -403,7 +431,7 @@ function proxmotion_Start(array $params): string
  */
 function proxmotion_Shutdown(array $params): string
 {
-    return proxmotion_run($params, function (Module $module) {
+    return proxmotion_runClientPost($params, function (Module $module) {
         return $module->power('shutdown');
     });
 }
@@ -413,7 +441,7 @@ function proxmotion_Shutdown(array $params): string
  */
 function proxmotion_Reboot(array $params): string
 {
-    return proxmotion_run($params, function (Module $module) {
+    return proxmotion_runClientPost($params, function (Module $module) {
         return $module->power('reboot');
     });
 }
@@ -423,7 +451,7 @@ function proxmotion_Reboot(array $params): string
  */
 function proxmotion_Stop(array $params): string
 {
-    return proxmotion_run($params, function (Module $module) {
+    return proxmotion_runClientPost($params, function (Module $module) {
         return $module->power('stop');
     });
 }
@@ -433,7 +461,7 @@ function proxmotion_Stop(array $params): string
  */
 function proxmotion_ResetPassword(array $params): string
 {
-    return proxmotion_run($params, function (Module $module) {
+    return proxmotion_runClientPost($params, function (Module $module) {
         return $module->resetPassword();
     });
 }
@@ -443,7 +471,7 @@ function proxmotion_ResetPassword(array $params): string
  */
 function proxmotion_Reinstall(array $params): string
 {
-    return proxmotion_run($params, function (Module $module) {
+    return proxmotion_runClientPost($params, function (Module $module) {
         return $module->reinstall($_POST);
     });
 }
@@ -453,7 +481,7 @@ function proxmotion_Reinstall(array $params): string
  */
 function proxmotion_SetRdns(array $params): string
 {
-    return proxmotion_run($params, function (Module $module) {
+    return proxmotion_runClientPost($params, function (Module $module) {
         return $module->setRdns($_POST);
     });
 }
@@ -463,7 +491,7 @@ function proxmotion_SetRdns(array $params): string
  */
 function proxmotion_ChangeHostname(array $params): string
 {
-    return proxmotion_run($params, function (Module $module) {
+    return proxmotion_runClientPost($params, function (Module $module) {
         return $module->changeHostname($_POST);
     });
 }
@@ -476,18 +504,59 @@ function proxmotion_ChangeHostname(array $params): string
 function proxmotion_Console(array $params): string
 {
     $url = '';
-    $error = proxmotion_run($params, function (Module $module) use (&$url) {
+    $error = proxmotion_runClientPost($params, function (Module $module) use (&$url) {
         $url = $module->consoleUrl();
 
         return 'success';
     });
 
     if ($error !== 'success' || $url === '') {
-        return $error !== 'success' ? $error : 'The console could not be opened.';
+        return $error !== 'success' ? $error : Module::fromParams($params)->lang()->get('console_unavailable');
     }
 
+    if (!proxmotion_isPanelUrl($url, Module::baseUrl($params))) {
+        return Module::fromParams($params)->lang()->get('console_unavailable');
+    }
+
+    header('Cache-Control: no-store');
     header('Location: ' . $url, true, 302);
     exit;
+}
+
+/**
+ * Whether $url points to the panel of $baseUrl: the same host and port, no
+ * user part, no characters browsers read differently from PHP's parse_url()
+ * (a backslash, spaces, control characters), and never from HTTPS to HTTP.
+ */
+function proxmotion_isPanelUrl(string $url, string $baseUrl): bool
+{
+    if (preg_match('#^https?://[^\\\\\s\x00-\x1f\x7f]+$#i', $url) !== 1) {
+        return false;
+    }
+
+    $target = parse_url($url);
+    $panel = parse_url($baseUrl);
+
+    if (!is_array($target) || !is_array($panel) || !isset($target['host'], $target['scheme'], $panel['host'], $panel['scheme'])) {
+        return false;
+    }
+
+    if (isset($target['user']) || isset($target['pass']) || strcasecmp($panel['host'], $target['host']) !== 0) {
+        return false;
+    }
+
+    $targetScheme = strtolower($target['scheme']);
+    $panelScheme = strtolower($panel['scheme']);
+
+    if ($panelScheme === 'https' && $targetScheme !== 'https') {
+        return false;
+    }
+
+    $targetPort = isset($target['port']) ? (int) $target['port'] : ($targetScheme === 'https' ? 443 : 80);
+    $panelPort = isset($panel['port']) ? (int) $panel['port'] : ($panelScheme === 'https' ? 443 : 80);
+
+    // http → https on the default ports is the same panel.
+    return $targetPort === $panelPort || ($panelScheme !== $targetScheme && !isset($target['port']) && !isset($panel['port']));
 }
 
 /**
@@ -526,6 +595,8 @@ function proxmotion_AdminServicesTabFields(array $params)
     try {
         return Module::fromParams($params)->adminServiceFields();
     } catch (ApiException $e) {
-        return ['Proxmotion' => htmlspecialchars($e->describe())];
+        return ['Proxmotion' => htmlspecialchars($e->describe(), ENT_QUOTES, 'UTF-8')];
+    } catch (Exception $e) {
+        return ['Proxmotion' => htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8')];
     }
 }

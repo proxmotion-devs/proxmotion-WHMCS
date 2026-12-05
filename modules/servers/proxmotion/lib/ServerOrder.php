@@ -218,7 +218,9 @@ class ServerOrder
     {
         $password = isset($this->params['password']) ? (string) $this->params['password'] : '';
 
-        return strlen($password) >= 12 && strlen($password) <= 128 ? $password : null;
+        $length = self::characters($password);
+
+        return $length >= 12 && $length <= 128 ? $password : null;
     }
 
     /**
@@ -336,5 +338,17 @@ class ServerOrder
     private function configOptions(): array
     {
         return isset($this->params['configoptions']) && is_array($this->params['configoptions']) ? $this->params['configoptions'] : [];
+    }
+
+    /**
+     * Characters, not bytes, as Proxmotion counts them (Turkish letters are two bytes).
+     */
+    public static function characters(string $text): int
+    {
+        if (function_exists('mb_strlen')) {
+            return (int) mb_strlen($text, 'UTF-8');
+        }
+
+        return (int) preg_match_all('/./su', $text);
     }
 }

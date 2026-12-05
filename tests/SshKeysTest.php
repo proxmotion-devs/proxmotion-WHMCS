@@ -5,6 +5,7 @@ namespace Proxmotion\Whmcs\Tests;
 require_once __DIR__ . '/bootstrap.php';
 
 use Proxmotion\Whmcs\ApiException;
+use Proxmotion\Whmcs\ClientAreaPresenter;
 
 /**
  * SSH keys in the client area (docs/adr/0049): listed, and every change sent
@@ -28,6 +29,11 @@ class SshKeysTest extends ModuleTestCase
             ],
             'max_keys' => 20,
         ];
+    }
+
+    private static function stateHash(): string
+    {
+        return ClientAreaPresenter::sshKeysStateHash(ClientAreaPresenter::sshKeyList(self::sshKeys()));
     }
 
     private function hasKeys(): void
@@ -98,7 +104,7 @@ class SshKeysTest extends ModuleTestCase
     {
         $this->hasKeys();
 
-        $this->assertSame('success', $this->module()->sshKeys(['op' => 'add', 'public_key' => "  ssh-rsa AAAAB3 new@example.com \n"]));
+        $this->assertSame('success', $this->module()->sshKeys(['op' => 'add', 'public_key' => "  ssh-rsa AAAAB3 new@example.com \n", 'state_hash' => self::stateHash()]));
 
         $this->assertSame([self::ED25519, self::ECDSA, 'ssh-rsa AAAAB3 new@example.com'], $this->sentKeys());
         $this->assertStringStartsWith('whmcs-42-ssh-keys-', $this->api->last('PUT /servers/' . self::SERVER_ID . '/ssh-keys')['headers']['Idempotency-Key']);
@@ -108,7 +114,7 @@ class SshKeysTest extends ModuleTestCase
     {
         $this->hasKeys();
 
-        $this->assertSame('success', $this->module()->sshKeys(['op' => 'delete', 'fingerprint' => 'SHA256:ed']));
+        $this->assertSame('success', $this->module()->sshKeys(['op' => 'delete', 'fingerprint' => 'SHA256:ed', 'state_hash' => self::stateHash()]));
 
         $this->assertSame([self::ECDSA], $this->sentKeys());
     }
@@ -117,9 +123,9 @@ class SshKeysTest extends ModuleTestCase
     {
         $this->hasKeys();
 
-        $this->assertSame('Please paste a public SSH key.', $this->module()->sshKeys(['op' => 'add', 'public_key' => ' ']));
-        $this->assertSame('This SSH key change is not possible.', $this->module()->sshKeys(['op' => 'delete', 'fingerprint' => 'SHA256:other']));
-        $this->assertSame('This SSH key change is not possible.', $this->module()->sshKeys(['op' => 'replace']));
+        $this->assertSame('Please paste a public SSH key.', $this->module()->sshKeys(['op' => 'add', 'public_key' => ' ', 'state_hash' => self::stateHash()]));
+        $this->assertSame('This SSH key change is not possible.', $this->module()->sshKeys(['op' => 'delete', 'fingerprint' => 'SHA256:other', 'state_hash' => self::stateHash()]));
+        $this->assertSame('This SSH key change is not possible.', $this->module()->sshKeys(['op' => 'replace', 'state_hash' => self::stateHash()]));
         $this->assertNotContains('PUT /servers/' . self::SERVER_ID . '/ssh-keys', $this->api->sent());
     }
 
@@ -132,7 +138,7 @@ class SshKeysTest extends ModuleTestCase
         $this->api->on('PUT /servers/' . self::SERVER_ID . '/ssh-keys', 422, ['message' => 'Unsupported SSH key type.', 'errors' => ['ssh_keys.2' => ['Unsupported SSH key type. Use ed25519, ECDSA or RSA (2048 bits or more).']]]);
 
         try {
-            $this->module()->sshKeys(['op' => 'add', 'public_key' => 'ssh-dss AAAAB3 old@example.com']);
+            $this->module()->sshKeys(['op' => 'add', 'public_key' => 'ssh-dss AAAAB3 old@example.com', 'state_hash' => self::stateHash()]);
             $this->fail('The refusal was not passed on.');
         } catch (ApiException $e) {
             $this->assertStringContainsString('Unsupported SSH key type', $e->describe());

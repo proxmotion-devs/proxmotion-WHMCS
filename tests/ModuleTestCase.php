@@ -23,7 +23,7 @@ abstract class ModuleTestCase extends TestCase
         parent::setUp();
 
         $this->freshApi();
-        $GLOBALS['whmcs_calls'] = ['logModuleCall' => [], 'localAPI' => []];
+        $GLOBALS['whmcs_calls'] = ['logModuleCall' => [], 'localAPI' => [], 'logActivity' => []];
         unset($GLOBALS['CONFIG']);
     }
 

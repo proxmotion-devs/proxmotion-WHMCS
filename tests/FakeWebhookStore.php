@@ -46,7 +46,9 @@ class FakeWebhookStore implements WebhookStore
         }
 
         $service = $this->services[$serviceId];
+        $serverId = $service['server'];
         unset($service['server']);
+        $service['server_id'] = $serverId;
 
         return $service;
     }

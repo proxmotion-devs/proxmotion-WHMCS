@@ -3,7 +3,7 @@
 namespace Proxmotion\Whmcs;
 
 /**
- * What the addon hooks read from WHMCS (WhmcsServiceStore; faked in the tests).
+ * What the addon hooks and service provisioning read from WHMCS (WhmcsServiceStore; faked in the tests).
  */
 interface ServiceStore
 {
@@ -16,6 +16,13 @@ interface ServiceStore
      * @return array<string, mixed>|null
      */
     public function moduleParams(int $serviceId): ?array;
+
+    /**
+     * Active product addons on this service: service_addon_id => addon_id.
+     *
+     * @return array<int, int>
+     */
+    public function activeAddonIds(int $serviceId, int $excludingServiceAddonId = 0): array;
 
     /**
      * A line in the WHMCS activity log.

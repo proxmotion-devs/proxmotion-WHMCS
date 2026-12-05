@@ -249,6 +249,11 @@ without the right show a **Buy** button that opens the service's addons in the c
 apps with a separately sold licence (cPanel, Plesk) say so. Ordering a server with a paid
 app through the `app` option grants it as well.
 
+Once Proxmotion has accepted a new server, `CreateAccount` succeeds even when a later step
+fails (granting an addon active while the service was pending, fetching Proxmotion's root
+password): the failure goes to the activity log, and running *Create* again grants the
+addons that are still missing.
+
 ## Webhooks
 
 Without webhooks, WHMCS only learns what happens to a server when it asks

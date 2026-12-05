@@ -29,10 +29,10 @@ interface WebhookStore
 
     /**
      * A service on one of these WHMCS servers: id, userid, domain, status
-     * (Pending, Active, Suspended, Terminated, …).
+     * (Pending, Active, Suspended, Terminated, …) and server_id.
      *
      * @param list<int> $serverIds
-     * @return array{id: int, userid: int, domain: string, status: string}|null
+     * @return array{id: int, userid: int, domain: string, status: string, server_id: int}|null
      */
     public function service(int $serviceId, array $serverIds): ?array;
 }
