@@ -72,13 +72,18 @@ class Module
         $host = isset($params['serverhostname']) && trim((string) $params['serverhostname']) !== ''
             ? trim((string) $params['serverhostname'])
             : trim(isset($params['serverip']) ? (string) $params['serverip'] : '');
-        $host = preg_replace('#^https?://#i', '', rtrim($host, '/'));
+        $host = (string) preg_replace('#^https?://#i', '', rtrim($host, '/'));
+
+        // A bare IPv6 address needs brackets in a URL (a port cannot be told apart otherwise).
+        if (filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false) {
+            $host = '[' . $host . ']';
+        }
         $secure = !isset($params['serversecure']) || !in_array($params['serversecure'], ['', false, 0, '0', 'off'], true);
         $scheme = $secure ? 'https' : 'http';
         $port = isset($params['serverport']) ? (int) $params['serverport'] : 0;
         $defaultPort = $secure ? 443 : 80;
 
-        if (strpos((string) $host, ':') === false && $port > 0 && $port !== $defaultPort) {
+        if (preg_match('/:\d+$|^\[.*\]:/', $host) !== 1 && $port > 0 && $port !== $defaultPort) {
             $host .= ':' . $port;
         }
 
@@ -129,6 +134,13 @@ class Module
         $existing = $this->server();
 
         if ($existing !== null) {
+            // A repeated create after an addon could not be granted: try those again.
+            if (isset($existing['id'])) {
+                $this->afterCreate('grant paid-app addons', function () use ($existing) {
+                    $this->syncActiveAddons((string) $existing['id']);
+                });
+            }
+
             return 'success';
         }
 
@@ -152,8 +164,11 @@ class Module
             $serverId = (string) $task['server']['id'];
 
             // Without a usable WHMCS password, Proxmotion made one: keep it on the service.
+            // The server exists from here on: what fails below is logged, never a failed create.
             if (!isset($payload['root_password'])) {
-                $this->storePassword($this->client->fetchPassword($serverId));
+                $this->afterCreate('store the root password', function () use ($serverId) {
+                    $this->storePassword($this->client->fetchPassword($serverId));
+                });
             }
 
             // Grant entitlements for paid-app addons activated while the service was still Pending.
@@ -179,12 +194,30 @@ class Module
 
         foreach ($store->activeAddonIds((int) $this->params['serviceid']) as $serviceAddonId => $addonId) {
             if (isset($addons[$addonId])) {
-                $this->client->grantEntitlement(
-                    $serverId,
-                    $addons[$addonId],
-                    'whmcs-addon-' . $serviceAddonId,
-                    $this->idempotencyKey('entitlement-grant-' . $addonId . '-' . $serviceAddonId)
-                );
+                $app = $addons[$addonId];
+                $this->afterCreate('grant the paid app ' . $app, function () use ($serverId, $app, $addonId, $serviceAddonId) {
+                    $this->client->grantEntitlement(
+                        $serverId,
+                        $app,
+                        'whmcs-addon-' . $serviceAddonId,
+                        $this->idempotencyKey('entitlement-grant-' . $addonId . '-' . $serviceAddonId)
+                    );
+                });
+            }
+        }
+    }
+
+    /**
+     * A step after the server was created: its failure goes to the activity log
+     * (the API call itself is in the module log) instead of failing the create.
+     */
+    private function afterCreate(string $what, callable $step): void
+    {
+        try {
+            $step();
+        } catch (ApiException $e) {
+            if (function_exists('logActivity')) {
+                logActivity('Proxmotion: could not ' . $what . ' for service #' . $this->params['serviceid'] . ': ' . $e->getMessage(), isset($this->params['userid']) ? (int) $this->params['userid'] : 0);
             }
         }
     }
@@ -257,7 +290,7 @@ class Module
     {
         $password = isset($this->params['password']) && is_scalar($this->params['password']) ? (string) $this->params['password'] : '';
 
-        if (strlen($password) < 12) {
+        if (ServerOrder::characters($password) < 12) {
             return $this->lang->get('password_too_short');
         }
 
@@ -1062,7 +1095,12 @@ class Module
             return ['Proxmotion' => 'No server for this service.'];
         }
 
-        $server = $this->client->server((string) $found['id']);
+        try {
+            $server = $this->client->server((string) $found['id']);
+        } catch (ApiException $e) {
+            return ['Proxmotion' => htmlspecialchars($e->describe(), ENT_QUOTES, 'UTF-8')];
+        }
+
         $url = self::baseUrl($this->params) . '/admin/servers/' . rawurlencode((string) $server['id']);
         $addresses = [];
 

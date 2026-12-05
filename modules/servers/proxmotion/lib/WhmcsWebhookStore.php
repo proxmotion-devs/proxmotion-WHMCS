@@ -53,7 +53,17 @@ class WhmcsWebhookStore implements WebhookStore
         } catch (Exception $e) {
             if ($this->isMissingTableError($e)) {
                 $this->createEventsTable();
-                Capsule::table(self::EVENTS_TABLE)->insert(['event_id' => $key, 'received_at' => date('Y-m-d H:i:s')]);
+
+                try {
+                    Capsule::table(self::EVENTS_TABLE)->insert(['event_id' => $key, 'received_at' => date('Y-m-d H:i:s')]);
+                } catch (Exception $again) {
+                    // A delivery of the same event at the same time created the table and claimed it.
+                    if (Capsule::table(self::EVENTS_TABLE)->where('event_id', $key)->first() !== null) {
+                        return false;
+                    }
+
+                    throw $again;
+                }
 
                 return true;
             }

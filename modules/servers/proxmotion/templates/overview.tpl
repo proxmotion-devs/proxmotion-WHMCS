@@ -460,7 +460,7 @@
                                 </td>
                             </tr>
                         {foreachelse}
-                            <tr><td class="text-muted">{$pmx.lang.ssh_keys_none|escape}</td></tr>
+                            <tr><td colspan="3" class="text-muted">{$pmx.lang.ssh_keys_none|escape}</td></tr>
                         {/foreach}
                     </tbody>
                 </table>

@@ -390,4 +390,71 @@ class SecurityAuditRegressionsTest extends ModuleTestCase
         $this->assertSame('https://panel.example.com/api/v1/locations', $responses['a']['data']['path']);
         $this->assertSame('https://panel.example.com/api/v1/packages', $responses['b']['data']['path']);
     }
+
+    public function test_a_redirect_is_an_error_not_a_success()
+    {
+        $this->serviceHas($this->server());
+        $this->api->on('POST /servers/' . self::SERVER_ID . '/suspend', 301);
+
+        try {
+            $this->module()->suspend();
+            $this->fail('A redirect must not count as done.');
+        } catch (ApiException $e) {
+            $this->assertSame(301, $e->getCode());
+        }
+    }
+
+    public function test_the_create_succeeds_when_steps_after_it_fail()
+    {
+        $this->serviceHas(null);
+        $this->api->on('POST /servers', 202, $this->task('create'));
+        $this->api->on('GET /servers/' . self::SERVER_ID . '/password', 403, ['message' => 'This token lacks the servers:secrets scope.']);
+
+        $this->assertSame('success', $this->module(['password' => 'short'])->create());
+        $this->assertCount(1, $GLOBALS['whmcs_calls']['logActivity']);
+        $this->assertStringContainsString('could not store the root password', $GLOBALS['whmcs_calls']['logActivity'][0]['message']);
+    }
+
+    public function test_the_console_redirect_only_goes_to_the_panel()
+    {
+        $base = 'https://panel.example.com/api/v1';
+
+        $this->assertTrue(proxmotion_isPanelUrl('https://panel.example.com/console/abc?signature=x', $base));
+        $this->assertFalse(proxmotion_isPanelUrl('https://evil.example\\@panel.example.com/console', $base));
+        $this->assertFalse(proxmotion_isPanelUrl('https://user:pass@panel.example.com/console', $base));
+        $this->assertFalse(proxmotion_isPanelUrl('http://panel.example.com/console', $base));
+        $this->assertFalse(proxmotion_isPanelUrl('https://panel.example.com:8443/console', $base));
+        $this->assertFalse(proxmotion_isPanelUrl('https://other.example.com/console', $base));
+        $this->assertFalse(proxmotion_isPanelUrl("https://panel.example.com/a\nb", $base));
+    }
+
+    public function test_a_bare_ipv6_server_address_gets_brackets()
+    {
+        $this->assertSame('https://[2001:db8::10]', Module::baseUrl($this->params(['serverhostname' => '2001:db8::10'])));
+        $this->assertSame('https://[2001:db8::10]:8443', Module::baseUrl($this->params(['serverhostname' => '2001:db8::10', 'serverport' => '8443'])));
+        $this->assertSame('https://panel.example.com:8443', Module::baseUrl($this->params(['serverport' => '8443'])));
+    }
+
+    public function test_secrets_in_a_cut_off_answer_never_reach_the_module_log()
+    {
+        $transport = new class implements Transport {
+            public function send(string $method, string $url, array $headers, ?string $body): array
+            {
+                return ['status' => 200, 'body' => '{"data":{"root_password":"abc}def-secret'];
+            }
+        };
+
+        try {
+            (new ApiClient('https://panel.example.com/api/v1', 'pmx_token', $transport))->fetchPassword(self::SERVER_ID);
+        } catch (ApiException $e) {
+        }
+
+        $logged = json_encode($GLOBALS['whmcs_calls']['logModuleCall']);
+        $this->assertStringNotContainsString('def-secret', (string) $logged);
+    }
+
+    public function test_a_password_of_twelve_turkish_letters_is_long_enough()
+    {
+        $this->assertSame(12, \Proxmotion\Whmcs\ServerOrder::characters('çğıöşüÇĞİÖŞÜ'));
+    }
 }

@@ -93,18 +93,33 @@ class CurlTransport implements BatchTransport
         }
 
         $running = 0;
+        // The result code of each finished transfer, by key: curl_error() of a handle
+        // in a multi handle may stay empty, curl_multi_info_read() has it.
+        $codes = [];
 
         do {
-            $status = curl_multi_exec($multi, $running);
+            do {
+                $status = curl_multi_exec($multi, $running);
+            } while ($status === CURLM_CALL_MULTI_PERFORM);
 
-            if ($running > 0 && $status === CURLM_OK) {
-                curl_multi_select($multi, 0.2);
+            while (($info = curl_multi_info_read($multi)) !== false) {
+                foreach ($handles as $key => $curl) {
+                    if ($info['handle'] === $curl) {
+                        $codes[$key] = (int) $info['result'];
+                    }
+                }
+            }
+
+            // -1: nothing to wait on yet (e.g. while resolving): wait a little, never spin.
+            if ($running > 0 && $status === CURLM_OK && curl_multi_select($multi, 0.2) === -1) {
+                usleep(10000);
             }
         } while ($running > 0 && $status === CURLM_OK);
 
         foreach ($handles as $key => $curl) {
             $response = curl_multi_getcontent($curl);
             $code = (int) curl_getinfo($curl, CURLINFO_HTTP_CODE);
+            $errno = isset($codes[$key]) ? $codes[$key] : curl_errno($curl);
             $error = curl_error($curl);
             curl_multi_remove_handle($multi, $curl);
 
@@ -112,11 +127,14 @@ class CurlTransport implements BatchTransport
                 curl_close($curl);
             }
 
-            $results[$key] = is_string($response) && $error === ''
-                ? ['status' => $code, 'body' => $response]
-                : (is_string($response) && $code > 0
-                    ? ['status' => $code, 'body' => $response]
-                    : ['status' => 0, 'body' => $error]);
+            if ($status !== CURLM_OK && !isset($codes[$key])) {
+                $results[$key] = ['status' => 0, 'body' => 'cURL multi error ' . $status . '.'];
+            } elseif ($errno !== 0 || $error !== '' || !is_string($response)) {
+                // A transfer cut off after its headers is no answer, whatever its status.
+                $results[$key] = ['status' => 0, 'body' => $error !== '' ? $error : 'cURL error ' . $errno . '.'];
+            } else {
+                $results[$key] = ['status' => $code, 'body' => $response];
+            }
         }
 
         if (PHP_VERSION_ID < 80000) {

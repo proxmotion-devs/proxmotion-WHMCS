@@ -151,15 +151,16 @@ function proxmotion_run(array $params, callable $command): string
 }
 
 /**
- * Runs a state-changing client area action: outside the admin area, only POST
- * requests carrying a valid WHMCS CSRF token are accepted.
+ * Runs a state-changing client area action: outside the admin area and
+ * WHMCS's API (ModuleCustom), only POST requests carrying a valid WHMCS CSRF
+ * token are accepted.
  *
  * @param array<string, mixed> $params
  * @param callable(Module): string $command
  */
 function proxmotion_runClientPost(array $params, callable $command): string
 {
-    if (!defined('ADMINAREA')) {
+    if (!defined('ADMINAREA') && !defined('APICALL')) {
         $method = isset($_SERVER['REQUEST_METHOD']) ? strtoupper((string) $_SERVER['REQUEST_METHOD']) : 'GET';
 
         if ($method !== 'POST') {
@@ -513,15 +514,49 @@ function proxmotion_Console(array $params): string
         return $error !== 'success' ? $error : Module::fromParams($params)->lang()->get('console_unavailable');
     }
 
-    $panelHost = parse_url(Module::baseUrl($params), PHP_URL_HOST);
-    $targetHost = parse_url($url, PHP_URL_HOST);
-
-    if (preg_match('#^https?://#i', $url) !== 1 || !is_string($panelHost) || !is_string($targetHost) || strcasecmp($panelHost, $targetHost) !== 0) {
+    if (!proxmotion_isPanelUrl($url, Module::baseUrl($params))) {
         return Module::fromParams($params)->lang()->get('console_unavailable');
     }
 
+    header('Cache-Control: no-store');
     header('Location: ' . $url, true, 302);
     exit;
+}
+
+/**
+ * Whether $url points to the panel of $baseUrl: the same host and port, no
+ * user part, no characters browsers read differently from PHP's parse_url()
+ * (a backslash, spaces, control characters), and never from HTTPS to HTTP.
+ */
+function proxmotion_isPanelUrl(string $url, string $baseUrl): bool
+{
+    if (preg_match('#^https?://[^\\\\\s\x00-\x1f\x7f]+$#i', $url) !== 1) {
+        return false;
+    }
+
+    $target = parse_url($url);
+    $panel = parse_url($baseUrl);
+
+    if (!is_array($target) || !is_array($panel) || !isset($target['host'], $target['scheme'], $panel['host'], $panel['scheme'])) {
+        return false;
+    }
+
+    if (isset($target['user']) || isset($target['pass']) || strcasecmp($panel['host'], $target['host']) !== 0) {
+        return false;
+    }
+
+    $targetScheme = strtolower($target['scheme']);
+    $panelScheme = strtolower($panel['scheme']);
+
+    if ($panelScheme === 'https' && $targetScheme !== 'https') {
+        return false;
+    }
+
+    $targetPort = isset($target['port']) ? (int) $target['port'] : ($targetScheme === 'https' ? 443 : 80);
+    $panelPort = isset($panel['port']) ? (int) $panel['port'] : ($panelScheme === 'https' ? 443 : 80);
+
+    // http → https on the default ports is the same panel.
+    return $targetPort === $panelPort || ($panelScheme !== $targetScheme && !isset($target['port']) && !isset($panel['port']));
 }
 
 /**

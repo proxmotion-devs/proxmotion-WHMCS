@@ -12,6 +12,9 @@ class ApiClient
     /** GET /servers answers 50 servers per page: this is 50,000 servers. */
     const MAX_PAGES = 1000;
 
+    /** Keys whose values never reach the module log. */
+    const SECRET_KEYS = ['root_password', 'inputs', 'app_inputs', 'value', 'content_base64'];
+
     /** @var string e.g. https://panel.example.com/api/v1 */
     private $baseUrl;
 
@@ -685,7 +688,8 @@ class ApiClient
             throw new ApiException('Could not connect to Proxmotion: ' . ($response['body'] !== '' ? $response['body'] : 'no answer'));
         }
 
-        if ($response['status'] >= 400) {
+        // Redirects are not followed: an http:// address answered by an HTTPS redirect did nothing.
+        if ($response['status'] < 200 || $response['status'] >= 300) {
             $message = isset($decoded['message']) && is_string($decoded['message']) ? $decoded['message'] : 'Proxmotion answered with HTTP ' . $response['status'] . '.';
             $errors = isset($decoded['errors']) && is_array($decoded['errors']) ? $decoded['errors'] : [];
 
@@ -726,35 +730,51 @@ class ApiClient
             return;
         }
 
-        logModuleCall('proxmotion', $action, self::maskPasswords((string) $request), self::maskPasswords($response['body']), 'HTTP ' . $response['status'], $this->secrets);
+        // The signed console link opens a console once: as good as a password until used.
+        $keys = preg_match('#/console$#', $action) === 1 ? array_merge(self::SECRET_KEYS, ['url']) : self::SECRET_KEYS;
+
+        logModuleCall('proxmotion', $action, self::maskPasswords((string) $request, $keys), self::maskPasswords($response['body'], $keys), 'HTTP ' . $response['status'], $this->secrets);
     }
 
     /**
      * Root passwords in JSON bodies (sent or received) never reach the module log.
+     *
+     * @param list<string> $keys
      */
-    private static function maskPasswords(string $json): string
+    private static function maskPasswords(string $json, array $keys = self::SECRET_KEYS): string
     {
         $decoded = json_decode($json, true);
 
         // App inputs (may hold passwords) and outputs (VPN profiles, generated passwords) too.
         if (is_array($decoded)) {
-            return (string) json_encode(self::maskSecrets($decoded), JSON_UNESCAPED_SLASHES);
+            return (string) json_encode(self::maskSecrets($decoded, $keys), JSON_UNESCAPED_SLASHES);
         }
 
-        return (string) preg_replace('/("(?:root_password|inputs|app_inputs|value|content_base64)"\s*:\s*)(?:"(?:[^"\\\\]|\\\\.)*"|\{[^}]*\}|\[[^\]]*\])/', '$1"***"', $json);
+        // Not JSON (cut off, or an error page): nothing from the first secret key on is
+        // logged, since a value cannot be told apart reliably from what follows it.
+        $names = implode('|', array_map(function ($key) {
+            return preg_quote($key, '/');
+        }, $keys));
+
+        if (preg_match('/"(?:' . $names . ')"\s*:/', $json, $match, PREG_OFFSET_CAPTURE) === 1) {
+            return substr($json, 0, $match[0][1] + strlen($match[0][0])) . '"***" (rest of the answer not logged)';
+        }
+
+        return $json;
     }
 
     /**
      * @param array<mixed> $data
+     * @param list<string> $keys
      * @return array<mixed>
      */
-    private static function maskSecrets(array $data): array
+    private static function maskSecrets(array $data, array $keys = self::SECRET_KEYS): array
     {
         foreach ($data as $key => $value) {
-            if (in_array($key, ['root_password', 'inputs', 'app_inputs', 'value', 'content_base64'], true) && $value !== null) {
+            if (in_array($key, $keys, true) && $value !== null) {
                 $data[$key] = '***';
             } elseif (is_array($value)) {
-                $data[$key] = self::maskSecrets($value);
+                $data[$key] = self::maskSecrets($value, $keys);
             }
         }
 
