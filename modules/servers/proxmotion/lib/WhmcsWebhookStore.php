@@ -33,9 +33,11 @@ class WhmcsWebhookStore implements WebhookStore
         $this->createEventsTable();
         $key = self::eventKey($eventId);
 
-        Capsule::table(self::EVENTS_TABLE)
-            ->where('received_at', '<', date('Y-m-d H:i:s', time() - self::KEEP_EVENTS_DAYS * 86400))
-            ->delete();
+        if (mt_rand(1, 100) === 1) {
+            Capsule::table(self::EVENTS_TABLE)
+                ->where('received_at', '<', date('Y-m-d H:i:s', time() - self::KEEP_EVENTS_DAYS * 86400))
+                ->delete();
+        }
 
         try {
             Capsule::table(self::EVENTS_TABLE)->insert(['event_id' => $key, 'received_at' => date('Y-m-d H:i:s')]);
@@ -78,6 +80,7 @@ class WhmcsWebhookStore implements WebhookStore
             'userid' => (int) $row->userid,
             'domain' => (string) $row->domain,
             'status' => (string) $row->domainstatus,
+            'server_id' => (int) $row->server,
         ];
     }
 
@@ -87,9 +90,28 @@ class WhmcsWebhookStore implements WebhookStore
             return;
         }
 
-        Capsule::schema()->create(self::EVENTS_TABLE, function (Blueprint $table) {
-            $table->string('event_id', 64)->primary();
-            $table->dateTime('received_at')->index();
-        });
+        try {
+            Capsule::schema()->create(self::EVENTS_TABLE, function (Blueprint $table) {
+                $table->string('event_id', 64)->primary();
+                $table->dateTime('received_at')->index();
+            });
+        } catch (Exception $e) {
+            if ($this->isTableExistsError($e)) {
+                return;
+            }
+
+            throw $e;
+        }
+    }
+
+    private function isTableExistsError(Exception $e): bool
+    {
+        $code = (string) $e->getCode();
+
+        if ($code === '42S01' || $code === '1050' || $code === '42P07') {
+            return true;
+        }
+
+        return stripos($e->getMessage(), 'already exists') !== false;
     }
 }

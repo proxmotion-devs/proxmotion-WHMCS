@@ -62,7 +62,7 @@ class WhmcsServiceStore implements ServiceStore
             'serverid' => (int) $row->id,
             'serverhostname' => (string) $row->hostname,
             'serverip' => (string) $row->ipaddress,
-            'serversecure' => (bool) $row->secure,
+            'serversecure' => !in_array($row->secure, ['', false, 0, '0', 'off'], true),
             'serverport' => (string) $row->port,
             'serverpassword' => $password,
             'serveraccesshash' => (string) $row->accesshash,

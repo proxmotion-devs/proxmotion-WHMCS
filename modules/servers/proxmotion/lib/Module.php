@@ -60,7 +60,7 @@ class Module
             ? trim((string) $params['serverhostname'])
             : trim(isset($params['serverip']) ? (string) $params['serverip'] : '');
         $host = preg_replace('#^https?://#i', '', rtrim($host, '/'));
-        $secure = !isset($params['serversecure']) || ($params['serversecure'] !== '' && $params['serversecure'] !== false && $params['serversecure'] !== 'off');
+        $secure = !isset($params['serversecure']) || !in_array($params['serversecure'], ['', false, 0, '0', 'off'], true);
         $scheme = $secure ? 'https' : 'http';
         $port = isset($params['serverport']) ? (int) $params['serverport'] : 0;
         $defaultPort = $secure ? 443 : 80;
@@ -531,6 +531,12 @@ class Module
         $id = (string) $server['id'];
         $op = isset($input['op']) ? (string) $input['op'] : '';
         $current = self::sshKeyList($this->client->sshKeys($id));
+
+        if (isset($input['state_hash']) && is_string($input['state_hash']) && $input['state_hash'] !== ''
+            && !hash_equals(self::sshKeysStateHash($current), $input['state_hash'])) {
+            return $this->lang->get('ssh_keys_changed');
+        }
+
         $keys = [];
 
         foreach ($current as $key) {
@@ -798,9 +804,10 @@ class Module
         foreach (isset($data['outputs']) && is_array($data['outputs']) ? $data['outputs'] : [] as $item) {
             if (is_array($item) && ($item['key'] ?? null) === $output && isset($item['content_base64'], $item['filename']) && is_string($item['content_base64'])) {
                 $content = base64_decode($item['content_base64'], true);
+                $filename = ltrim((string) preg_replace('/[^A-Za-z0-9._-]/', '', (string) $item['filename']), '.');
 
                 return $content === false ? null : [
-                    'filename' => (string) preg_replace('/[^A-Za-z0-9._-]/', '', (string) $item['filename']),
+                    'filename' => $filename !== '' ? $filename : 'download',
                     'content' => $content,
                 ];
             }
@@ -891,25 +898,62 @@ class Module
                 }
 
                 $vars['server'] = $this->present($server);
-                // Only the templates this server's package allows (docs/adr/0040).
-                $vars['osTemplates'] = $server['status'] === 'active' ? $this->client->osTemplates((string) $server['id']) : [];
 
                 if ($server['status'] === 'active') {
-                    foreach ($this->client->installations((string) $server['id']) as $installation) {
-                        // Uninstalls and actions with their outputs (docs/adr/0016), fetched now like the install outputs.
-                        $runs = ($installation['status'] ?? null) === 'removed' ? [] : $this->client->appRuns((string) $server['id'], (string) $installation['id']);
-                        $vars['installations'][] = $this->presentInstallation($installation, $runs);
+                    $id = (string) $server['id'];
+
+                    // Optional sections degrade independently so one missing scope or endpoint never blanks the overview.
+                    try {
+                        // Only the templates this server's package allows (docs/adr/0040).
+                        $vars['osTemplates'] = $this->client->osTemplates($id);
+                    } catch (ApiException $e) {
+                        $vars['osTemplates'] = [];
                     }
 
-                    $vars['apps'] = array_map([$this, 'presentApp'], $this->client->apps((string) $server['id']));
-                    $vars['reinstallApps'] = $vars['osTemplates'] === [] ? [] : $this->reinstallApps((string) $server['id']);
+                    try {
+                        foreach ($this->client->installations($id) as $installation) {
+                            // Uninstalls and actions with their outputs (docs/adr/0016), fetched now like the install outputs.
+                            try {
+                                $runs = ($installation['status'] ?? null) === 'removed' ? [] : $this->client->appRuns($id, (string) $installation['id']);
+                            } catch (ApiException $e) {
+                                $runs = [];
+                            }
+
+                            $vars['installations'][] = $this->presentInstallation($installation, $runs);
+                        }
+                    } catch (ApiException $e) {
+                        $vars['installations'] = [];
+                    }
+
+                    try {
+                        $vars['apps'] = array_map([$this, 'presentApp'], $this->client->apps($id));
+                    } catch (ApiException $e) {
+                        $vars['apps'] = [];
+                    }
+
+                    $vars['reinstallApps'] = $vars['osTemplates'] === [] ? [] : $this->reinstallApps($id);
                     $vars['appsBusy'] = count(array_filter($vars['installations'], function (array $installation) {
                         return $installation['busy'];
                     })) > 0;
-                    $vars['firewall'] = $this->presentFirewall($this->client->firewall((string) $server['id']), $this->client->firewallRulesets());
-                    $vars['sshKeys'] = $this->presentSshKeys((string) $server['id']);
-                    $vars['snapshots'] = $this->presentSnapshots((string) $server['id']);
-                    $vars['backups'] = $this->presentBackups((string) $server['id']);
+
+                    try {
+                        $firewall = $this->client->firewall($id);
+                        $rulesets = [];
+
+                        try {
+                            $rulesets = $this->client->firewallRulesets();
+                        } catch (ApiException $e) {
+                            $rulesets = [];
+                        }
+
+                        $vars['firewall'] = $this->presentFirewall($firewall, $rulesets);
+                    } catch (ApiException $e) {
+                        $vars['firewall'] = null;
+                    }
+
+                    $vars['sshKeys'] = $this->presentSshKeys($id);
+                    $vars['snapshots'] = $this->presentSnapshots($id);
+                    $vars['backups'] = $this->presentBackups($id);
                 }
 
                 if ($server['status'] === 'active' || $server['status'] === 'suspended') {
@@ -936,7 +980,7 @@ class Module
         try {
             $found = $this->server();
         } catch (ApiException $e) {
-            return ['Proxmotion' => htmlspecialchars($e->describe())];
+            return ['Proxmotion' => htmlspecialchars($e->describe(), ENT_QUOTES, 'UTF-8')];
         }
 
         if ($found === null) {
@@ -948,24 +992,24 @@ class Module
         $addresses = [];
 
         foreach ($this->addressesOf($server) as $address) {
-            $addresses[] = htmlspecialchars($address['address'] . ($address['ptr'] !== null ? ' (' . $address['ptr'] . ')' : ''));
+            $addresses[] = htmlspecialchars($address['address'] . ($address['ptr'] !== null ? ' (' . $address['ptr'] . ')' : ''), ENT_QUOTES, 'UTF-8');
         }
 
         $fields = [
-            'Proxmotion server' => '<a href="' . htmlspecialchars($url) . '" target="_blank" rel="noopener">' . htmlspecialchars((string) $server['hostname']) . '</a>',
-            'Server status' => htmlspecialchars((string) $server['status'] . (isset($server['power_state']) ? ' (' . $server['power_state'] . ')' : '')),
+            'Proxmotion server' => '<a href="' . htmlspecialchars($url, ENT_QUOTES, 'UTF-8') . '" target="_blank" rel="noopener">' . htmlspecialchars((string) $server['hostname'], ENT_QUOTES, 'UTF-8') . '</a>',
+            'Server status' => htmlspecialchars((string) $server['status'] . (isset($server['power_state']) ? ' (' . $server['power_state'] . ')' : ''), ENT_QUOTES, 'UTF-8'),
             'IP addresses' => $addresses === [] ? '—' : implode('<br>', $addresses),
         ];
 
         // Suspended by Proxmotion over its traffic quota or a usage limit (docs/adr/0039).
         if (!empty($server['suspension_cause'])) {
-            $fields['Server status'] .= '<br>' . htmlspecialchars('Suspended by Proxmotion (' . $server['suspension_cause'] . ')' . (isset($server['suspension_reason']) && is_string($server['suspension_reason']) ? ': ' . $server['suspension_reason'] : ''));
+            $fields['Server status'] .= '<br>' . htmlspecialchars('Suspended by Proxmotion (' . $server['suspension_cause'] . ')' . (isset($server['suspension_reason']) && is_string($server['suspension_reason']) ? ': ' . $server['suspension_reason'] : ''), ENT_QUOTES, 'UTF-8');
         }
 
         $traffic = $this->presentTraffic($server, Lang::load('english'));
 
         if ($traffic !== null) {
-            $fields['Traffic this period'] = htmlspecialchars($traffic['summary'] . ' — ' . $traffic['details']);
+            $fields['Traffic this period'] = htmlspecialchars($traffic['summary'] . ' — ' . $traffic['details'], ENT_QUOTES, 'UTF-8');
         }
 
         return $fields;
@@ -1057,9 +1101,11 @@ class Module
     }
 
     /**
-     * Poll a task until it ends (at most RESET_WAIT_SECONDS). True when it succeeded.
+     * Poll a task until it ends (at most RESET_WAIT_SECONDS). True when it succeeded;
+     * throws when the task finished as failed so the caller never reports success.
      *
      * @param array<string, mixed> $task
+     * @throws ApiException
      */
     private function waitFor(array $task): bool
     {
@@ -1073,6 +1119,14 @@ class Module
             call_user_func($this->sleep, 2);
             $waited += 2;
             $task = $this->client->task((string) $task['id']);
+        }
+
+        if (isset($task['status']) && $task['status'] === 'failed') {
+            $message = isset($task['error']) && is_string($task['error']) && $task['error'] !== ''
+                ? $task['error']
+                : 'The task failed in Proxmotion.';
+
+            throw new ApiException($message, 422);
         }
 
         return isset($task['status']) && $task['status'] === 'succeeded';
@@ -1100,7 +1154,7 @@ class Module
 
     /**
      * The SSH keys for the template (docs/adr/0049), or null from a panel
-     * that does not manage keys yet.
+     * that does not manage keys yet or could not be reached.
      *
      * @return array<string, mixed>|null
      */
@@ -1109,11 +1163,7 @@ class Module
         try {
             $data = $this->client->sshKeys($id);
         } catch (ApiException $e) {
-            if ($e->status() === 404) {
-                return null;
-            }
-
-            throw $e;
+            return null;
         }
 
         $keys = self::sshKeyList($data);
@@ -1128,8 +1178,19 @@ class Module
                     'comment' => $key['comment'],
                 ];
             }, $keys),
+            'hash' => self::sshKeysStateHash($keys),
             'full' => $max !== null && count($keys) >= $max,
         ];
+    }
+
+    /**
+     * Stable digest of the current SSH keys so concurrent client area edits do not silently overwrite each other.
+     *
+     * @param list<array{type: string, fingerprint: string, comment: string, public_key: string}> $keys
+     */
+    private static function sshKeysStateHash(array $keys): string
+    {
+        return hash('sha256', (string) json_encode(array_column($keys, 'public_key')));
     }
 
     /**
@@ -1161,7 +1222,7 @@ class Module
                     'id' => (string) $snapshot['id'],
                     'label' => isset($snapshot['label']) && is_string($snapshot['label']) && $snapshot['label'] !== '' ? $snapshot['label'] : $this->lang->get('snapshot_no_label'),
                     // Date and time as Proxmotion sent them (its own time zone).
-                    'time' => isset($snapshot['created_at']) ? substr(str_replace('T', ' ', (string) $snapshot['created_at']), 0, 16) : '',
+                    'time' => isset($snapshot['created_at']) ? self::panelTime((string) $snapshot['created_at']) : '',
                 ];
             }
         }

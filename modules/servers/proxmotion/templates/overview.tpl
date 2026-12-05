@@ -162,7 +162,7 @@
                             <input type="hidden" name="token" value="{$token}">
                             <button type="submit" class="btn btn-default">{$pmx.lang.shutdown|escape}</button>
                         </form>
-                        <form method="post" action="{$pmxAction}Stop" style="display: inline;" onsubmit="return confirm('{$pmx.lang.stop_confirm|escape:'javascript'}');">
+                        <form method="post" action="{$pmxAction}Stop" style="display: inline;" onsubmit="return confirm('{$pmx.lang.stop_confirm|escape:'javascript'|escape}');">
                             <input type="hidden" name="token" value="{$token}">
                             <button type="submit" class="btn btn-danger">{$pmx.lang.stop|escape}</button>
                         </form>
@@ -173,7 +173,7 @@
                         <input type="hidden" name="token" value="{$token}">
                         <button type="submit" class="btn btn-primary">{$pmx.lang.console|escape}</button>
                     </form>
-                    <form method="post" action="{$pmxAction}ResetPassword" style="display: inline;" onsubmit="return confirm('{$pmx.lang.reset_password_confirm|escape:'javascript'}');">
+                    <form method="post" action="{$pmxAction}ResetPassword" style="display: inline;" onsubmit="return confirm('{$pmx.lang.reset_password_confirm|escape:'javascript'|escape}');">
                         <input type="hidden" name="token" value="{$token}">
                         <button type="submit" class="btn btn-default">{$pmx.lang.reset_password|escape}</button>
                     </form>
@@ -192,7 +192,7 @@
                     {/if}
                 </h4>
                 <p class="text-muted">{$pmx.lang.firewall_intro|escape}</p>
-                <form method="post" action="{$pmxAction}Firewall" class="form-inline" style="margin-bottom: 10px;"{if !$firewall.blocks} onsubmit="return confirm('{$pmx.lang.firewall_block_confirm|escape:'javascript'}');"{/if}>
+                <form method="post" action="{$pmxAction}Firewall" class="form-inline" style="margin-bottom: 10px;"{if !$firewall.blocks} onsubmit="return confirm('{$pmx.lang.firewall_block_confirm|escape:'javascript'|escape}');"{/if}>
                     <input type="hidden" name="token" value="{$token}">
                     <input type="hidden" name="op" value="policy">
                     <input type="hidden" name="state_hash" value="{$firewall.hash|escape}">
@@ -238,7 +238,7 @@
                                             <button type="submit" class="btn btn-default btn-xs">{$pmx.lang.firewall_down|escape}</button>
                                         </form>
                                     {/if}
-                                    <form method="post" action="{$pmxAction}Firewall" style="display: inline;" onsubmit="return confirm('{$pmx.lang.firewall_delete_confirm|escape:'javascript'}');">
+                                    <form method="post" action="{$pmxAction}Firewall" style="display: inline;" onsubmit="return confirm('{$pmx.lang.firewall_delete_confirm|escape:'javascript'|escape}');">
                                         <input type="hidden" name="token" value="{$token}">
                                         <input type="hidden" name="op" value="delete">
                                         <input type="hidden" name="index" value="{$rule.index|escape}">
@@ -274,7 +274,7 @@
                 </form>
 
                 {if $firewall.rulesets}
-                    <form method="post" action="{$pmxAction}Firewall" class="form-inline" style="margin-bottom: 10px;" onsubmit="return confirm('{$pmx.lang.firewall_ruleset_confirm|escape:'javascript'}');">
+                    <form method="post" action="{$pmxAction}Firewall" class="form-inline" style="margin-bottom: 10px;" onsubmit="return confirm('{$pmx.lang.firewall_ruleset_confirm|escape:'javascript'|escape}');">
                         <input type="hidden" name="token" value="{$token}">
                         <input type="hidden" name="op" value="ruleset">
                         <label for="pmx-ruleset">{$pmx.lang.firewall_ruleset|escape}</label>
@@ -316,13 +316,13 @@
                                 <td>{$snapshot.label|escape}</td>
                                 <td class="text-muted">{$snapshot.time|escape}</td>
                                 <td class="text-right">
-                                    <form method="post" action="{$pmxAction}Snapshots" style="display: inline;" onsubmit="return confirm('{$pmx.lang.snapshot_rollback_confirm|escape:'javascript'}');">
+                                    <form method="post" action="{$pmxAction}Snapshots" style="display: inline;" onsubmit="return confirm('{$pmx.lang.snapshot_rollback_confirm|escape:'javascript'|escape}');">
                                         <input type="hidden" name="token" value="{$token}">
                                         <input type="hidden" name="op" value="rollback">
                                         <input type="hidden" name="snapshot" value="{$snapshot.id|escape}">
                                         <button type="submit" class="btn btn-warning btn-xs">{$pmx.lang.snapshot_rollback|escape}</button>
                                     </form>
-                                    <form method="post" action="{$pmxAction}Snapshots" style="display: inline;" onsubmit="return confirm('{$pmx.lang.snapshot_delete_confirm|escape:'javascript'}');">
+                                    <form method="post" action="{$pmxAction}Snapshots" style="display: inline;" onsubmit="return confirm('{$pmx.lang.snapshot_delete_confirm|escape:'javascript'|escape}');">
                                         <input type="hidden" name="token" value="{$token}">
                                         <input type="hidden" name="op" value="delete">
                                         <input type="hidden" name="snapshot" value="{$snapshot.id|escape}">
@@ -369,14 +369,14 @@
                                 <td class="text-muted">{$backup.system|escape}</td>
                                 <td class="text-right">
                                     {if $backup.restorable}
-                                        <form method="post" action="{$pmxAction}Backups" style="display: inline;" onsubmit="return confirm('{$pmx.lang.backup_restore_confirm|escape:'javascript'}');">
+                                        <form method="post" action="{$pmxAction}Backups" style="display: inline;" onsubmit="return confirm('{$pmx.lang.backup_restore_confirm|escape:'javascript'|escape}');">
                                             <input type="hidden" name="token" value="{$token}">
                                             <input type="hidden" name="op" value="restore">
                                             <input type="hidden" name="backup" value="{$backup.id|escape}">
                                             <button type="submit" class="btn btn-warning btn-xs">{$pmx.lang.backup_restore|escape}</button>
                                         </form>
                                     {/if}
-                                    <form method="post" action="{$pmxAction}Backups" style="display: inline;" onsubmit="return confirm('{$pmx.lang.backup_delete_confirm|escape:'javascript'}');">
+                                    <form method="post" action="{$pmxAction}Backups" style="display: inline;" onsubmit="return confirm('{$pmx.lang.backup_delete_confirm|escape:'javascript'|escape}');">
                                         <input type="hidden" name="token" value="{$token}">
                                         <input type="hidden" name="op" value="delete">
                                         <input type="hidden" name="backup" value="{$backup.id|escape}">
@@ -410,9 +410,10 @@
                                 <td>{if $sshKey.comment}{$sshKey.comment|escape}{else}<span class="text-muted">{$pmx.lang.ssh_key_no_comment|escape}</span>{/if}</td>
                                 <td><code>{$sshKey.type|escape}</code> <code>{$sshKey.fingerprint|escape}</code></td>
                                 <td class="text-right">
-                                    <form method="post" action="{$pmxAction}SshKeys" style="display: inline;" onsubmit="return confirm('{$pmx.lang.ssh_key_delete_confirm|escape:'javascript'}');">
+                                    <form method="post" action="{$pmxAction}SshKeys" style="display: inline;" onsubmit="return confirm('{$pmx.lang.ssh_key_delete_confirm|escape:'javascript'|escape}');">
                                         <input type="hidden" name="token" value="{$token}">
                                         <input type="hidden" name="op" value="delete">
+                                        <input type="hidden" name="state_hash" value="{$pmx.sshKeys.hash|escape}">
                                         <input type="hidden" name="fingerprint" value="{$sshKey.fingerprint|escape}">
                                         <button type="submit" class="btn btn-danger btn-xs">{$pmx.lang.ssh_key_delete|escape}</button>
                                     </form>
@@ -427,6 +428,7 @@
                     <form method="post" action="{$pmxAction}SshKeys" style="margin-bottom: 10px;">
                         <input type="hidden" name="token" value="{$token}">
                         <input type="hidden" name="op" value="add">
+                        <input type="hidden" name="state_hash" value="{$pmx.sshKeys.hash|escape}">
                         <div class="form-group">
                             <label for="pmx-ssh-key">{$pmx.lang.ssh_key_add_label|escape}</label>
                             <textarea id="pmx-ssh-key" name="public_key" class="form-control" rows="3" required placeholder="ssh-ed25519 AAAA... user@host" style="font-family: monospace;"></textarea>
@@ -455,8 +457,8 @@
                         </select>
                     </div>
                     <div class="form-group">
-                        <label for="pmx-ssh-key">{$pmx.lang.reinstall_ssh_key|escape}</label>
-                        <textarea id="pmx-ssh-key" name="ssh_key" rows="2" class="form-control" placeholder="ssh-ed25519 AAAA…"></textarea>
+                        <label for="pmx-reinstall-ssh-key">{$pmx.lang.reinstall_ssh_key|escape}</label>
+                        <textarea id="pmx-reinstall-ssh-key" name="ssh_key" rows="2" class="form-control" placeholder="ssh-ed25519 AAAA…"></textarea>
                     </div>
                     {if $pmx.reinstallApps}
                         <div class="form-group">
@@ -538,7 +540,7 @@
                                                             {if $input.type == 'enum'}
                                                                 <select id="pmx-action-{$installation.id|escape}-{$appAction.key|escape}-{$input.key|escape}" name="inputs[{$input.key|escape}]" class="form-control">
                                                                     {foreach from=$input.options item=option}
-                                                                        <option value="{$option|escape}"{if $option == $input.default} selected{/if}>{$option|escape}</option>
+                                                                        <option value="{$option|escape}"{if $option === $input.default} selected{/if}>{$option|escape}</option>
                                                                     {/foreach}
                                                                 </select>
                                                             {else}
@@ -566,7 +568,7 @@
                                                             {if $input.type == 'enum'}
                                                                 <select id="pmx-upgrade-{$installation.id|escape}-{$input.key|escape}" name="inputs[{$input.key|escape}]" class="form-control">
                                                                     {foreach from=$input.options item=option}
-                                                                        <option value="{$option|escape}"{if $option == $input.default} selected{/if}>{$option|escape}</option>
+                                                                        <option value="{$option|escape}"{if $option === $input.default} selected{/if}>{$option|escape}</option>
                                                                     {/foreach}
                                                                 </select>
                                                             {else}
@@ -657,7 +659,7 @@
                                     {if $input.type == 'enum'}
                                         <select id="pmx-app-{$app.id|escape}-{$input.key|escape}" name="inputs[{$input.key|escape}]" class="form-control">
                                             {foreach from=$input.options item=option}
-                                                <option value="{$option|escape}"{if $option == $input.default} selected{/if}>{$option|escape}</option>
+                                                <option value="{$option|escape}"{if $option === $input.default} selected{/if}>{$option|escape}</option>
                                             {/foreach}
                                         </select>
                                     {else}

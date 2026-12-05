@@ -13,10 +13,22 @@ class CurlTransport implements Transport
     /** @var int seconds */
     private $timeout;
 
+    /** @var resource|null */
+    private $handle = null;
+
     public function __construct(bool $verifyTls = true, int $timeout = 30)
     {
         $this->verifyTls = $verifyTls;
         $this->timeout = $timeout;
+    }
+
+    public function __destruct()
+    {
+        if ($this->handle !== null && PHP_VERSION_ID < 80000) {
+            curl_close($this->handle);
+        }
+
+        $this->handle = null;
     }
 
     public function send(string $method, string $url, array $headers, ?string $body): array
@@ -27,8 +39,20 @@ class CurlTransport implements Transport
             $lines[] = $name . ': ' . $value;
         }
 
-        $curl = curl_init($url);
-        curl_setopt_array($curl, [
+        if ($this->handle === null) {
+            $curl = curl_init();
+
+            if ($curl === false) {
+                return ['status' => 0, 'body' => 'Could not initialize cURL.'];
+            }
+
+            $this->handle = $curl;
+        } else {
+            curl_reset($this->handle);
+        }
+
+        curl_setopt_array($this->handle, [
+            CURLOPT_URL => $url,
             CURLOPT_CUSTOMREQUEST => $method,
             CURLOPT_HTTPHEADER => $lines,
             CURLOPT_RETURNTRANSFER => true,
@@ -40,17 +64,12 @@ class CurlTransport implements Transport
         ]);
 
         if ($body !== null) {
-            curl_setopt($curl, CURLOPT_POSTFIELDS, $body);
+            curl_setopt($this->handle, CURLOPT_POSTFIELDS, $body);
         }
 
-        $response = curl_exec($curl);
-        $status = (int) curl_getinfo($curl, CURLINFO_HTTP_CODE);
-        $error = curl_error($curl);
-
-        // A no-op since PHP 8.0 and deprecated later; still needed on PHP 7.
-        if (PHP_VERSION_ID < 80000) {
-            curl_close($curl);
-        }
+        $response = curl_exec($this->handle);
+        $status = (int) curl_getinfo($this->handle, CURLINFO_HTTP_CODE);
+        $error = curl_error($this->handle);
 
         if (!is_string($response)) {
             return ['status' => 0, 'body' => $error];

@@ -29,7 +29,7 @@ class ApiClient
         $this->baseUrl = rtrim($baseUrl, '/');
         $this->token = $token;
         $this->transport = $transport;
-        $this->secrets = [$token];
+        $this->secrets = $token !== '' ? [$token] : [];
     }
 
     /**
@@ -79,23 +79,24 @@ class ApiClient
     }
 
     /**
-     * Every server of the billing system, page by page (at most MAX_PAGES pages).
+     * Every server of the billing system, yielded page by page (at most MAX_PAGES pages).
      *
-     * @return list<array<string, mixed>>
+     * @return \Generator<int, array<string, mixed>>
      */
-    public function allServers(): array
+    public function allServers(): \Generator
     {
-        $servers = [];
         $page = 1;
 
         do {
             $response = $this->request('GET', '/servers?' . http_build_query(['page' => $page]));
-            $servers = array_merge($servers, $this->listOf($response));
+
+            foreach ($this->listOf($response) as $server) {
+                yield $server;
+            }
+
             $last = isset($response['meta']['last_page']) ? (int) $response['meta']['last_page'] : $page;
             $page++;
         } while ($page <= $last && $page <= self::MAX_PAGES);
-
-        return $servers;
     }
 
     /**
@@ -426,9 +427,6 @@ class ApiClient
     }
 
     /**
-     * A signed console link for the customer's browser (valid for 60 seconds, once).
-     */
-    /**
      * The server's firewall: default_policy, rules, app_rules (docs/adr/0035).
      *
      * @return array<string, mixed>
@@ -617,6 +615,7 @@ class ApiClient
         }
 
         $decoded = json_decode($response['body'], true);
+        $jsonError = trim($response['body']) !== '' && json_last_error() !== JSON_ERROR_NONE;
         $decoded = is_array($decoded) ? $decoded : [];
 
         $this->log($method . ' ' . $path, $json, $response);
@@ -630,6 +629,10 @@ class ApiClient
             $errors = isset($decoded['errors']) && is_array($decoded['errors']) ? $decoded['errors'] : [];
 
             throw new ApiException($message, $response['status'], $errors);
+        }
+
+        if ($jsonError) {
+            throw new ApiException('Proxmotion answered with an invalid JSON response.', $response['status']);
         }
 
         return $decoded;
@@ -677,7 +680,7 @@ class ApiClient
             return (string) json_encode(self::maskSecrets($decoded), JSON_UNESCAPED_SLASHES);
         }
 
-        return (string) preg_replace('/("root_password"\s*:\s*)"(?:[^"\\\\]|\\\\.)*"/', '$1"***"', $json);
+        return (string) preg_replace('/("(?:root_password|inputs|app_inputs|value|content_base64)"\s*:\s*)(?:"(?:[^"\\\\]|\\\\.)*"|\{[^}]*\}|\[[^\]]*\])/', '$1"***"', $json);
     }
 
     /**

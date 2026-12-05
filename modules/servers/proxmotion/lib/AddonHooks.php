@@ -61,13 +61,13 @@ class AddonHooks
             return;
         }
 
-        $params = $this->store->moduleParams($serviceId);
-
-        if ($params === null) {
-            return;
-        }
-
         try {
+            $params = $this->store->moduleParams($serviceId);
+
+            if ($params === null) {
+                return;
+            }
+
             $module = call_user_func($this->modules, $params);
             $app = $grant
                 ? $module->grantAddon($addonId, isset($vars['id']) ? (int) $vars['id'] : 0)
