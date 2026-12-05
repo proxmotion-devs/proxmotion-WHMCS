@@ -1,6 +1,45 @@
 {* Proxmotion: server overview in the WHMCS client area. Texts: lang/<language>.php ({$pmx.lang}). *}
 {assign var="pmxAction" value="clientarea.php?action=productdetails&id={$serviceid}&modop=custom&a="}
 
+{function name="pmx_app_inputs" inputs=[] prefix="pmx"}
+    {foreach from=$inputs item=input}
+        <div class="form-group">
+            {if $input.type == 'boolean'}
+                <input type="hidden" name="inputs[{$input.key|escape}]" value="0">
+                <label><input type="checkbox" name="inputs[{$input.key|escape}]" value="1"{if $input.default == '1'} checked{/if}> {$input.label|escape}</label>
+            {else}
+                <label for="{$prefix|escape}-{$input.key|escape}">{$input.label|escape}</label>
+                {if $input.type == 'enum'}
+                    <select id="{$prefix|escape}-{$input.key|escape}" name="inputs[{$input.key|escape}]" class="form-control">
+                        {foreach from=$input.options item=option}
+                            <option value="{$option|escape}"{if $option === $input.default} selected{/if}>{$option|escape}</option>
+                        {/foreach}
+                    </select>
+                {else}
+                    <input id="{$prefix|escape}-{$input.key|escape}" name="inputs[{$input.key|escape}]" class="form-control" value="{$input.default|escape}" autocomplete="off"
+                        type="{if $input.type == 'password'}password{elseif $input.type == 'integer' || $input.type == 'port'}number{elseif $input.type == 'email'}email{elseif $input.type == 'url'}url{else}text{/if}"
+                        {if $input.min !== null} min="{$input.min|escape}"{/if}{if $input.max !== null} max="{$input.max|escape}"{/if}{if $input.required} required{/if}>
+                {/if}
+            {/if}
+        </div>
+    {/foreach}
+{/function}
+
+{function name="pmx_app_outputs" outputs=[] installationId="" runId="" wrapDiv=false}
+    {foreach from=$outputs item=output}
+        {if $wrapDiv}<div>{/if}
+        <span class="text-muted">{$output.label|escape}:</span>
+        {if $output.file}
+            <a href="{$pmxAction}DownloadAppFile&amp;installation={$installationId|escape:'url'}{if $runId !== ''}&amp;run={$runId|escape:'url'}{/if}&amp;output={$output.key|escape:'url'}">{$pmx.lang.app_download|escape} ({$output.filename|escape})</a>
+        {elseif $output.url}
+            <a href="{$output.value|escape}" target="_blank" rel="noopener noreferrer">{$output.value|escape}</a>
+        {else}
+            <code>{$output.value|escape}</code>
+        {/if}
+        {if $wrapDiv}</div>{/if}
+    {/foreach}
+{/function}
+
 <div class="proxmotion">
     {if $pmx.error}
         <div class="alert alert-warning">{$pmx.error|escape}</div>
@@ -277,6 +316,7 @@
                     <form method="post" action="{$pmxAction}Firewall" class="form-inline" style="margin-bottom: 10px;" onsubmit="return confirm('{$pmx.lang.firewall_ruleset_confirm|escape:'javascript'|escape}');">
                         <input type="hidden" name="token" value="{$token}">
                         <input type="hidden" name="op" value="ruleset">
+                        <input type="hidden" name="state_hash" value="{$firewall.hash|escape}">
                         <label for="pmx-ruleset">{$pmx.lang.firewall_ruleset|escape}</label>
                         <select id="pmx-ruleset" name="ruleset" class="form-control input-sm">
                             {foreach from=$firewall.rulesets item=ruleset}
@@ -331,7 +371,7 @@
                                 </td>
                             </tr>
                         {foreachelse}
-                            <tr><td class="text-muted">{$pmx.lang.snapshots_none|escape}</td></tr>
+                            <tr><td colspan="3" class="text-muted">{$pmx.lang.snapshots_none|escape}</td></tr>
                         {/foreach}
                     </tbody>
                 </table>
@@ -385,7 +425,7 @@
                                 </td>
                             </tr>
                         {foreachelse}
-                            <tr><td class="text-muted">{$pmx.lang.backups_none|escape}</td></tr>
+                            <tr><td colspan="5" class="text-muted">{$pmx.lang.backups_none|escape}</td></tr>
                         {/foreach}
                     </tbody>
                 </table>
@@ -497,18 +537,7 @@
                                     {if $installation.error}<div class="text-danger small">{$installation.error|escape}</div>{/if}
                                 </td>
                                 <td>
-                                    {foreach from=$installation.outputs item=output}
-                                        <div>
-                                            <span class="text-muted">{$output.label|escape}:</span>
-                                            {if $output.file}
-                                                <a href="{$pmxAction}DownloadAppFile&amp;installation={$installation.id|escape:'url'}&amp;output={$output.key|escape:'url'}">{$pmx.lang.app_download|escape} ({$output.filename|escape})</a>
-                                            {elseif $output.url}
-                                                <a href="{$output.value|escape}" target="_blank" rel="noopener noreferrer">{$output.value|escape}</a>
-                                            {else}
-                                                <code>{$output.value|escape}</code>
-                                            {/if}
-                                        </div>
-                                    {/foreach}
+                                    {pmx_app_outputs outputs=$installation.outputs installationId=$installation.id wrapDiv=true}
                                     {if $installation.canCancel}
                                         <form method="post" action="{$pmxAction}CancelApp" class="form-inline" onsubmit="return confirm('{$pmx.lang.app_cancel_confirm|escape:'javascript'|escape}');">
                                             <input type="hidden" name="token" value="{$token}">
@@ -530,27 +559,7 @@
                                                 <input type="hidden" name="installation" value="{$installation.id|escape}">
                                                 <input type="hidden" name="app_action" value="{$appAction.key|escape}">
                                                 <strong>{$appAction.label|escape}</strong>
-                                                {foreach from=$appAction.inputs item=input}
-                                                    <div class="form-group">
-                                                        {if $input.type == 'boolean'}
-                                                            <input type="hidden" name="inputs[{$input.key|escape}]" value="0">
-                                                            <label><input type="checkbox" name="inputs[{$input.key|escape}]" value="1"{if $input.default == '1'} checked{/if}> {$input.label|escape}</label>
-                                                        {else}
-                                                            <label for="pmx-action-{$installation.id|escape}-{$appAction.key|escape}-{$input.key|escape}">{$input.label|escape}</label>
-                                                            {if $input.type == 'enum'}
-                                                                <select id="pmx-action-{$installation.id|escape}-{$appAction.key|escape}-{$input.key|escape}" name="inputs[{$input.key|escape}]" class="form-control">
-                                                                    {foreach from=$input.options item=option}
-                                                                        <option value="{$option|escape}"{if $option === $input.default} selected{/if}>{$option|escape}</option>
-                                                                    {/foreach}
-                                                                </select>
-                                                            {else}
-                                                                <input id="pmx-action-{$installation.id|escape}-{$appAction.key|escape}-{$input.key|escape}" name="inputs[{$input.key|escape}]" class="form-control" value="{$input.default|escape}" autocomplete="off"
-                                                                    type="{if $input.type == 'password'}password{elseif $input.type == 'integer' || $input.type == 'port'}number{elseif $input.type == 'email'}email{elseif $input.type == 'url'}url{else}text{/if}"
-                                                                    {if $input.min !== null} min="{$input.min|escape}"{/if}{if $input.max !== null} max="{$input.max|escape}"{/if}{if $input.required} required{/if}>
-                                                            {/if}
-                                                        {/if}
-                                                    </div>
-                                                {/foreach}
+                                                {pmx_app_inputs inputs=$appAction.inputs prefix="pmx-action-{$installation.id}-{$appAction.key}"}
                                                 <button type="submit" class="btn btn-default btn-sm">{$pmx.lang.app_run_submit|escape}</button>
                                             </form>
                                         {/foreach}
@@ -558,27 +567,7 @@
                                             <form method="post" action="{$pmxAction}UpgradeApp" class="well well-sm" style="margin-top: 8px" onsubmit="return confirm('{$pmx.lang.app_upgrade_confirm|escape:'javascript'|escape}');">
                                                 <input type="hidden" name="token" value="{$token}">
                                                 <input type="hidden" name="installation" value="{$installation.id|escape}">
-                                                {foreach from=$installation.upgrade.inputs item=input}
-                                                    <div class="form-group">
-                                                        {if $input.type == 'boolean'}
-                                                            <input type="hidden" name="inputs[{$input.key|escape}]" value="0">
-                                                            <label><input type="checkbox" name="inputs[{$input.key|escape}]" value="1"{if $input.default == '1'} checked{/if}> {$input.label|escape}</label>
-                                                        {else}
-                                                            <label for="pmx-upgrade-{$installation.id|escape}-{$input.key|escape}">{$input.label|escape}</label>
-                                                            {if $input.type == 'enum'}
-                                                                <select id="pmx-upgrade-{$installation.id|escape}-{$input.key|escape}" name="inputs[{$input.key|escape}]" class="form-control">
-                                                                    {foreach from=$input.options item=option}
-                                                                        <option value="{$option|escape}"{if $option === $input.default} selected{/if}>{$option|escape}</option>
-                                                                    {/foreach}
-                                                                </select>
-                                                            {else}
-                                                                <input id="pmx-upgrade-{$installation.id|escape}-{$input.key|escape}" name="inputs[{$input.key|escape}]" class="form-control" value="{$input.default|escape}" autocomplete="off"
-                                                                    type="{if $input.type == 'password'}password{elseif $input.type == 'integer' || $input.type == 'port'}number{elseif $input.type == 'email'}email{elseif $input.type == 'url'}url{else}text{/if}"
-                                                                    {if $input.min !== null} min="{$input.min|escape}"{/if}{if $input.max !== null} max="{$input.max|escape}"{/if}{if $input.required} required{/if}>
-                                                            {/if}
-                                                        {/if}
-                                                    </div>
-                                                {/foreach}
+                                                {pmx_app_inputs inputs=$installation.upgrade.inputs prefix="pmx-upgrade-{$installation.id}"}
                                                 <button type="submit" class="btn btn-primary btn-sm">{$installation.upgrade.label|escape}</button>
                                             </form>
                                         {/if}
@@ -608,16 +597,7 @@
                                                             <button type="submit" class="btn btn-link btn-xs">{$pmx.lang.app_cancel|escape}</button>
                                                         </form>
                                                     {/if}
-                                                    {foreach from=$run.outputs item=output}
-                                                        <span class="text-muted">{$output.label|escape}:</span>
-                                                        {if $output.file}
-                                                            <a href="{$pmxAction}DownloadAppFile&amp;installation={$installation.id|escape:'url'}&amp;run={$run.id|escape:'url'}&amp;output={$output.key|escape:'url'}">{$pmx.lang.app_download|escape} ({$output.filename|escape})</a>
-                                                        {elseif $output.url}
-                                                            <a href="{$output.value|escape}" target="_blank" rel="noopener noreferrer">{$output.value|escape}</a>
-                                                        {else}
-                                                            <code>{$output.value|escape}</code>
-                                                        {/if}
-                                                    {/foreach}
+                                                    {pmx_app_outputs outputs=$run.outputs installationId=$installation.id runId=$run.id}
                                                 </div>
                                             {/foreach}
                                         </div>
@@ -649,27 +629,7 @@
                         <input type="hidden" name="token" value="{$token}">
                         <input type="hidden" name="app" value="{$app.id|escape}">
                         <p><strong>{$app.name|escape}</strong> <span class="text-muted">{$app.description|escape}</span></p>
-                        {foreach from=$app.inputs item=input}
-                            <div class="form-group">
-                                {if $input.type == 'boolean'}
-                                    <input type="hidden" name="inputs[{$input.key|escape}]" value="0">
-                                    <label><input type="checkbox" name="inputs[{$input.key|escape}]" value="1"{if $input.default == '1'} checked{/if}> {$input.label|escape}</label>
-                                {else}
-                                    <label for="pmx-app-{$app.id|escape}-{$input.key|escape}">{$input.label|escape}</label>
-                                    {if $input.type == 'enum'}
-                                        <select id="pmx-app-{$app.id|escape}-{$input.key|escape}" name="inputs[{$input.key|escape}]" class="form-control">
-                                            {foreach from=$input.options item=option}
-                                                <option value="{$option|escape}"{if $option === $input.default} selected{/if}>{$option|escape}</option>
-                                            {/foreach}
-                                        </select>
-                                    {else}
-                                        <input id="pmx-app-{$app.id|escape}-{$input.key|escape}" name="inputs[{$input.key|escape}]" class="form-control" value="{$input.default|escape}" autocomplete="off"
-                                            type="{if $input.type == 'password'}password{elseif $input.type == 'integer' || $input.type == 'port'}number{elseif $input.type == 'email'}email{elseif $input.type == 'url'}url{else}text{/if}"
-                                            {if $input.min !== null} min="{$input.min|escape}"{/if}{if $input.max !== null} max="{$input.max|escape}"{/if}{if $input.required} required{/if}>
-                                    {/if}
-                                {/if}
-                            </div>
-                        {/foreach}
+                        {pmx_app_inputs inputs=$app.inputs prefix="pmx-app-{$app.id}"}
                         <button type="submit" class="btn btn-primary btn-sm">{$pmx.lang.app_install_submit|escape}</button>
                     </form>
                     {/if}

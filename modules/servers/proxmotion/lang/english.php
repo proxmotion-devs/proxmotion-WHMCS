@@ -155,6 +155,7 @@ return [
     'invalid_request' => 'This request is not valid. Reload the page and try again.',
     'file_unavailable' => 'The file is not available.',
     'console_unavailable' => 'The console could not be opened.',
+    'app_installation_required' => 'Please choose an app installation.',
     'usage_history' => 'Usage history',
     'usage_range_day' => '24 hours',
     'usage_range_week' => '7 days',

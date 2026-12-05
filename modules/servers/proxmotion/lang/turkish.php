@@ -155,6 +155,7 @@ return [
     'invalid_request' => 'Bu istek geçerli değil. Sayfayı yenileyip tekrar deneyin.',
     'file_unavailable' => 'Dosya kullanılamıyor.',
     'console_unavailable' => 'Konsol açılamadı.',
+    'app_installation_required' => 'Lütfen bir uygulama kurulumu seçin.',
     'usage_history' => 'Kullanım geçmişi',
     'usage_range_day' => '24 saat',
     'usage_range_week' => '7 gün',

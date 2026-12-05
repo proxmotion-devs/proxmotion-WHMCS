@@ -394,9 +394,9 @@ function proxmotion_DownloadAppFile(array $params): string
     $file = null;
     $error = proxmotion_run($params, function (Module $module) use (&$file) {
         $file = $module->appFile(
-            isset($_GET['installation']) ? (string) $_GET['installation'] : '',
-            isset($_GET['output']) ? (string) $_GET['output'] : '',
-            isset($_GET['run']) ? (string) $_GET['run'] : ''
+            isset($_GET['installation']) && is_scalar($_GET['installation']) ? (string) $_GET['installation'] : '',
+            isset($_GET['output']) && is_scalar($_GET['output']) ? (string) $_GET['output'] : '',
+            isset($_GET['run']) && is_scalar($_GET['run']) ? (string) $_GET['run'] : ''
         );
 
         return 'success';

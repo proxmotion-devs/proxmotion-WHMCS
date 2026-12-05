@@ -6,8 +6,10 @@ require_once __DIR__ . '/bootstrap.php';
 
 use Proxmotion\Whmcs\ApiClient;
 use Proxmotion\Whmcs\ApiException;
+use Proxmotion\Whmcs\BatchTransport;
 use Proxmotion\Whmcs\Module;
 use Proxmotion\Whmcs\Transport;
+use Proxmotion\Whmcs\UsageChart;
 use Proxmotion\Whmcs\WebhookReceiver;
 use Proxmotion\Whmcs\WebhookSignature;
 
@@ -266,5 +268,126 @@ class SecurityAuditRegressionsTest extends ModuleTestCase
         foreach ($matches[0] as $confirm) {
             $this->assertStringContainsString("|escape:'javascript'|escape", $confirm, 'Confirm expression missing HTML escape: ' . $confirm);
         }
+    }
+
+    public function test_firewall_and_ssh_keys_require_non_empty_state_hash_for_destructive_mutations()
+    {
+        $this->serviceHas($this->server());
+        $this->api->on('GET /servers/' . self::SERVER_ID . '/firewall', 200, ['data' => ['default_policy' => 'drop', 'rules' => [['action' => 'accept', 'protocol' => 'tcp', 'port' => '22', 'source' => null, 'comment' => null]], 'app_rules' => []]]);
+        $this->api->on('GET /servers/' . self::SERVER_ID . '/ssh-keys', 200, ['data' => ['ssh_keys' => [['type' => 'ssh-ed25519', 'fingerprint' => 'SHA256:ed', 'comment' => '', 'public_key' => 'ssh-ed25519 AAAA test@example.com']], 'max_keys' => 20]]);
+
+        $this->assertSame(
+            'The firewall rules changed in the meantime. Reload the page and try again.',
+            $this->module()->firewall(['op' => 'delete', 'index' => '0'])
+        );
+        $this->assertSame(
+            'The firewall rules changed in the meantime. Reload the page and try again.',
+            $this->module()->firewall(['op' => 'ruleset', 'ruleset' => 'rs-1', 'mode' => 'replace'])
+        );
+        $this->assertSame(
+            'The SSH keys changed in the meantime. Reload the page and try again.',
+            $this->module()->sshKeys(['op' => 'delete', 'fingerprint' => 'SHA256:ed'])
+        );
+        $this->assertNotContains('PUT /servers/' . self::SERVER_ID . '/firewall', $this->api->sent());
+        $this->assertNotContains('POST /servers/' . self::SERVER_ID . '/firewall/ruleset', $this->api->sent());
+        $this->assertNotContains('PUT /servers/' . self::SERVER_ID . '/ssh-keys', $this->api->sent());
+    }
+
+    public function test_create_syncs_pending_active_paid_addons_when_service_store_is_attached()
+    {
+        $this->serviceHas(null);
+        $this->api->on('POST /servers', 202, [
+            'data' => [
+                'id' => 'task-uuid',
+                'type' => 'create',
+                'status' => 'queued',
+                'server' => ['id' => self::SERVER_ID, 'hostname' => 'web1.example.com'],
+            ],
+        ]);
+        $this->api->on('POST /servers/' . self::SERVER_ID . '/app-entitlements', 201, ['data' => ['id' => 'ent-1', 'active' => true]]);
+
+        $store = new FakeServiceStore();
+        $store->activeAddons = [42 => [501 => 12]];
+
+        $module = $this->module(['configoption6' => '12=cpanel']);
+        $module->setServiceStore($store);
+
+        $this->assertSame('success', $module->create());
+        $this->assertSame(['app' => 'cpanel', 'reference' => 'whmcs-addon-501'], $this->api->last('POST /servers/' . self::SERVER_ID . '/app-entitlements')['body']);
+    }
+
+    public function test_non_scalar_inputs_and_empty_installation_return_clean_errors()
+    {
+        $this->serviceHas($this->server());
+
+        $this->assertSame('Please choose an app installation.', $this->module()->cancelApp(['installation' => ['nested']]));
+        $this->assertSame('Please choose an app installation.', $this->module()->retryApp(['installation' => '']));
+        $this->assertNull($this->module()->appFile('', 'config'));
+    }
+
+    public function test_client_area_survives_fetch_password_api_failure()
+    {
+        $server = $this->server(['root_password_available' => true]);
+        $this->serviceHas($server);
+        $this->api->on('GET /servers/' . self::SERVER_ID, 200, ['data' => $server]);
+        $this->api->on('GET /os-templates?server=' . self::SERVER_ID, 200, ['data' => []]);
+        $this->api->on('GET /servers/' . self::SERVER_ID . '/apps', 200, ['data' => []]);
+        $this->api->on('GET /apps?server=' . self::SERVER_ID, 200, ['data' => []]);
+        $this->api->on('GET /servers/' . self::SERVER_ID . '/password', 500, ['message' => 'Internal error.']);
+
+        $vars = $this->module()->clientArea()['templateVariables']['pmx'];
+
+        $this->assertNull($vars['error']);
+        $this->assertNotNull($vars['server']);
+        $this->assertContains('GET /servers/' . self::SERVER_ID . '/password', $this->api->sent());
+    }
+
+    public function test_usage_chart_handles_missing_point_timestamps_without_warnings()
+    {
+        $format = function (float $value): string {
+            return (string) $value;
+        };
+        $time = function (string $iso): string {
+            return $iso;
+        };
+
+        $line = UsageChart::line([['cpu_percent' => 12.5]], ['cpu_percent' => 'CPU'], '2026-10-14T12:00:00Z', '2026-10-15T12:00:00Z', 300, 100.0, $format, $time);
+        $bars = UsageChart::bars([['rx_bytes' => 1024, 'tx_bytes' => 2048]], ['rx_bytes' => 'In', 'tx_bytes' => 'Out'], '2026-10-14T12:00:00Z', '2026-10-15T12:00:00Z', $format, $time);
+
+        $this->assertStringContainsString('<svg', $line);
+        $this->assertStringContainsString('<svg', $bars);
+    }
+
+    public function test_api_client_get_many_uses_batch_transport()
+    {
+        $transport = new class () implements Transport, BatchTransport {
+            /** @var bool */
+            public $batchCalled = false;
+
+            public function send(string $method, string $url, array $headers, ?string $body): array
+            {
+                return ['status' => 500, 'body' => ''];
+            }
+
+            public function sendMany(array $requests): array
+            {
+                $this->batchCalled = true;
+                $results = [];
+                foreach ($requests as $key => $request) {
+                    $results[$key] = ['status' => 200, 'body' => (string) json_encode(['data' => ['path' => $request['url']]])];
+                }
+
+                return $results;
+            }
+        };
+
+        $client = new ApiClient('https://panel.example.com/api/v1', 'pmx_token', $transport);
+        $responses = $client->getMany(['a' => '/locations', 'b' => '/packages']);
+
+        $this->assertTrue($transport->batchCalled);
+        $this->assertIsArray($responses['a']);
+        $this->assertIsArray($responses['b']);
+        $this->assertSame('https://panel.example.com/api/v1/locations', $responses['a']['data']['path']);
+        $this->assertSame('https://panel.example.com/api/v1/packages', $responses['b']['data']['path']);
     }
 }

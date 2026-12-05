@@ -22,6 +22,10 @@ class WhmcsWebhookStore implements WebhookStore
         $servers = [];
 
         foreach (Capsule::table('tblservers')->where('type', 'proxmotion')->where('disabled', 0)->get() as $row) {
+            if (!WebhookReceiver::isSecret((string) $row->accesshash)) {
+                continue;
+            }
+
             $servers[] = WhmcsServiceStore::serverParams($row);
         }
 
@@ -30,18 +34,30 @@ class WhmcsWebhookStore implements WebhookStore
 
     public function claimEvent(string $eventId): bool
     {
-        $this->createEventsTable();
         $key = self::eventKey($eventId);
 
         if (mt_rand(1, 100) === 1) {
-            Capsule::table(self::EVENTS_TABLE)
-                ->where('received_at', '<', date('Y-m-d H:i:s', time() - self::KEEP_EVENTS_DAYS * 86400))
-                ->delete();
+            try {
+                Capsule::table(self::EVENTS_TABLE)
+                    ->where('received_at', '<', date('Y-m-d H:i:s', time() - self::KEEP_EVENTS_DAYS * 86400))
+                    ->delete();
+            } catch (Exception $e) {
+                if (!$this->isMissingTableError($e)) {
+                    throw $e;
+                }
+            }
         }
 
         try {
             Capsule::table(self::EVENTS_TABLE)->insert(['event_id' => $key, 'received_at' => date('Y-m-d H:i:s')]);
         } catch (Exception $e) {
+            if ($this->isMissingTableError($e)) {
+                $this->createEventsTable();
+                Capsule::table(self::EVENTS_TABLE)->insert(['event_id' => $key, 'received_at' => date('Y-m-d H:i:s')]);
+
+                return true;
+            }
+
             // Only treat the failure as a repeat when the primary key is actually present.
             if (Capsule::table(self::EVENTS_TABLE)->where('event_id', $key)->first() !== null) {
                 return false;
@@ -86,10 +102,6 @@ class WhmcsWebhookStore implements WebhookStore
 
     private function createEventsTable(): void
     {
-        if (Capsule::schema()->hasTable(self::EVENTS_TABLE)) {
-            return;
-        }
-
         try {
             Capsule::schema()->create(self::EVENTS_TABLE, function (Blueprint $table) {
                 $table->string('event_id', 64)->primary();
@@ -102,6 +114,19 @@ class WhmcsWebhookStore implements WebhookStore
 
             throw $e;
         }
+    }
+
+    private function isMissingTableError(Exception $e): bool
+    {
+        $code = (string) $e->getCode();
+
+        if ($code === '42S02' || $code === '1146' || $code === '42P01') {
+            return true;
+        }
+
+        $message = $e->getMessage();
+
+        return stripos($message, 'no such table') !== false || stripos($message, "doesn't exist") !== false;
     }
 
     private function isTableExistsError(Exception $e): bool

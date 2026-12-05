@@ -38,6 +38,25 @@ class WhmcsServiceStore implements ServiceStore
         return array_merge($params, self::serverParams($server));
     }
 
+    public function activeAddonIds(int $serviceId, int $excludingServiceAddonId = 0): array
+    {
+        $query = Capsule::table('tblhostingaddons')
+            ->where('hostingid', $serviceId)
+            ->where('status', 'Active');
+
+        if ($excludingServiceAddonId > 0) {
+            $query->where('id', '!=', $excludingServiceAddonId);
+        }
+
+        $addons = [];
+
+        foreach ($query->get() as $row) {
+            $addons[(int) $row->id] = (int) $row->addonid;
+        }
+
+        return $addons;
+    }
+
     public function log(string $message, int $userId): void
     {
         logActivity($message, $userId);

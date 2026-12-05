@@ -587,6 +587,58 @@ class ApiClient
     }
 
     /**
+     * Fetch several independent GET paths concurrently when the transport supports batching.
+     *
+     * @param array<string, string> $paths key => relative API path
+     * @return array<string, array<string, mixed>|ApiException>
+     */
+    public function getMany(array $paths): array
+    {
+        if ($paths === []) {
+            return [];
+        }
+
+        $headers = [
+            'Authorization' => 'Bearer ' . $this->token,
+            'Accept' => 'application/json',
+        ];
+        $requests = [];
+
+        foreach ($paths as $key => $path) {
+            $requests[$key] = [
+                'method' => 'GET',
+                'url' => $this->baseUrl . $path,
+                'headers' => $headers,
+                'body' => null,
+            ];
+        }
+
+        if ($this->transport instanceof BatchTransport) {
+            $responses = $this->transport->sendMany($requests);
+        } else {
+            $responses = [];
+
+            foreach ($requests as $key => $request) {
+                $responses[$key] = $this->transport->send($request['method'], $request['url'], $request['headers'], $request['body']);
+            }
+        }
+
+        $results = [];
+
+        foreach ($paths as $key => $path) {
+            $response = isset($responses[$key]) ? $responses[$key] : ['status' => 0, 'body' => 'Missing transport response'];
+
+            try {
+                $results[$key] = $this->parseResponse('GET', $path, null, $response);
+            } catch (ApiException $e) {
+                $results[$key] = $e;
+            }
+        }
+
+        return $results;
+    }
+
+    /**
      * @param array<string, mixed>|null $body
      * @return array<string, mixed> the decoded JSON answer
      */
@@ -614,6 +666,15 @@ class ApiClient
             $response = $this->transport->send($method, $this->baseUrl . $path, $headers, $json);
         }
 
+        return $this->parseResponse($method, $path, $json, $response);
+    }
+
+    /**
+     * @param array{status: int, body: string} $response
+     * @return array<string, mixed>
+     */
+    private function parseResponse(string $method, string $path, ?string $json, array $response): array
+    {
         $decoded = json_decode($response['body'], true);
         $jsonError = trim($response['body']) !== '' && json_last_error() !== JSON_ERROR_NONE;
         $decoded = is_array($decoded) ? $decoded : [];

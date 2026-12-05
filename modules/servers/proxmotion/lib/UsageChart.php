@@ -36,6 +36,11 @@ class UsageChart
             $previous = null;
 
             foreach ($points as $point) {
+                if (!isset($point['time'])) {
+                    $previous = null;
+                    continue;
+                }
+
                 $value = isset($point[$key]) && is_numeric($point[$key]) ? (float) $point[$key] : null;
                 $at = (int) strtotime((string) $point['time']);
 
@@ -57,6 +62,10 @@ class UsageChart
         $width = max(1.0, $intervalSeconds / $span * self::WIDTH);
 
         foreach ($points as $point) {
+            if (!isset($point['time'])) {
+                continue;
+            }
+
             $at = (int) strtotime((string) $point['time']);
             $columns .= '<rect x="' . round(self::x($at, $start, $span) - $width / 2, 1) . '" y="0" width="' . round($width, 1) . '" height="' . self::HEIGHT . '" fill="transparent"><title>' . self::title($point, $series, $format, $time) . '</title></rect>';
         }
@@ -80,6 +89,10 @@ class UsageChart
         $bars = '';
 
         foreach ($buckets as $bucket) {
+            if (!isset($bucket['start'], $bucket['end'])) {
+                continue;
+            }
+
             $left = self::x((int) strtotime((string) $bucket['start']), $start, $span);
             $width = max(1.0, self::x((int) strtotime((string) $bucket['end']), $start, $span) - $left - 1);
             $base = 0.0;
@@ -147,7 +160,9 @@ class UsageChart
             $values[] = (count($series) > 1 ? $label . ' ' : '') . (isset($row[$key]) && is_numeric($row[$key]) ? $format((float) $row[$key]) : '—');
         }
 
-        return htmlspecialchars($time((string) $row['time']) . ' — ' . implode(', ', $values), ENT_QUOTES, 'UTF-8');
+        $rowTime = isset($row['time']) ? (string) $row['time'] : '';
+
+        return htmlspecialchars($time($rowTime) . ' — ' . implode(', ', $values), ENT_QUOTES, 'UTF-8');
     }
 
     private static function frame(string $content, string $top, string $from, string $to): string

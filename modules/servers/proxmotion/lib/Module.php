@@ -10,7 +10,7 @@ namespace Proxmotion\Whmcs;
 class Module
 {
     /** Waits for a password reset to finish before showing the new password. */
-    const RESET_WAIT_SECONDS = 20;
+    const RESET_WAIT_SECONDS = 4;
 
     /** @var array<string, mixed> */
     private $params;
@@ -21,8 +21,14 @@ class Module
     /** @var Lang */
     private $lang;
 
+    /** @var ClientAreaPresenter */
+    private $presenter;
+
     /** @var callable(int): void */
     private $sleep;
+
+    /** @var ServiceStore|null */
+    private $serviceStore = null;
 
     /** @var array<string, mixed>|null|false false: not looked up yet */
     private $server = false;
@@ -31,14 +37,21 @@ class Module
      * @param array<string, mixed> $params
      * @param callable(int): void|null $sleep
      */
-    public function __construct(array $params, ApiClient $client, ?callable $sleep = null)
+    public function __construct(array $params, ApiClient $client, ?callable $sleep = null, ?ServiceStore $serviceStore = null)
     {
         $this->params = $params;
         $this->client = $client;
         $this->lang = Lang::forParams($params);
+        $this->presenter = new ClientAreaPresenter($this->lang, isset($params['serviceid']) ? (int) $params['serviceid'] : 0);
+        $this->serviceStore = $serviceStore;
         $this->sleep = $sleep !== null ? $sleep : static function ($seconds) {
             sleep($seconds);
         };
+    }
+
+    public function setServiceStore(ServiceStore $serviceStore): void
+    {
+        $this->serviceStore = $serviceStore;
     }
 
     /**
@@ -113,7 +126,9 @@ class Module
      */
     public function create(): string
     {
-        if ($this->server() !== null) {
+        $existing = $this->server();
+
+        if ($existing !== null) {
             return 'success';
         }
 
@@ -133,9 +148,16 @@ class Module
 
         $task = $this->client->createServer($payload, $this->idempotencyKey('create'));
 
-        // Without a usable WHMCS password, Proxmotion made one: keep it on the service.
-        if (!isset($payload['root_password']) && isset($task['server']['id'])) {
-            $this->storePassword($this->client->fetchPassword((string) $task['server']['id']));
+        if (isset($task['server']['id'])) {
+            $serverId = (string) $task['server']['id'];
+
+            // Without a usable WHMCS password, Proxmotion made one: keep it on the service.
+            if (!isset($payload['root_password'])) {
+                $this->storePassword($this->client->fetchPassword($serverId));
+            }
+
+            // Grant entitlements for paid-app addons activated while the service was still Pending.
+            $this->syncActiveAddons($serverId);
         }
 
         // Named by the location's template (docs/adr/0031): the service's domain follows.
@@ -144,6 +166,27 @@ class Module
         }
 
         return 'success';
+    }
+
+    private function syncActiveAddons(string $serverId): void
+    {
+        $addons = (new ServerOrder($this->params))->paidAppAddons();
+        $store = $this->addonsStore();
+
+        if ($addons === [] || $store === null) {
+            return;
+        }
+
+        foreach ($store->activeAddonIds((int) $this->params['serviceid']) as $serviceAddonId => $addonId) {
+            if (isset($addons[$addonId])) {
+                $this->client->grantEntitlement(
+                    $serverId,
+                    $addons[$addonId],
+                    'whmcs-addon-' . $serviceAddonId,
+                    $this->idempotencyKey('entitlement-grant-' . $addonId . '-' . $serviceAddonId)
+                );
+            }
+        }
     }
 
     /**
@@ -170,7 +213,9 @@ class Module
             return 'success';
         }
 
-        $reason = isset($this->params['suspendreason']) && trim((string) $this->params['suspendreason']) !== '' ? trim((string) $this->params['suspendreason']) : null;
+        $reason = isset($this->params['suspendreason']) && is_scalar($this->params['suspendreason']) && trim((string) $this->params['suspendreason']) !== ''
+            ? trim((string) $this->params['suspendreason'])
+            : null;
         $this->client->suspend((string) $server['id'], $reason, $this->idempotencyKey('suspend'));
 
         return 'success';
@@ -210,7 +255,7 @@ class Module
      */
     public function changePassword(): string
     {
-        $password = isset($this->params['password']) ? (string) $this->params['password'] : '';
+        $password = isset($this->params['password']) && is_scalar($this->params['password']) ? (string) $this->params['password'] : '';
 
         if (strlen($password) < 12) {
             return $this->lang->get('password_too_short');
@@ -303,10 +348,10 @@ class Module
     private function declaredInputs(string $app, string $osTemplate): ?array
     {
         foreach ($this->client->orderApps($osTemplate === '' ? null : $osTemplate) as $listed) {
-            if (isset($listed['id']) && $listed['id'] === $app) {
+            if (($listed['id'] ?? null) === $app && isset($listed['inputs']) && is_array($listed['inputs'])) {
                 $keys = [];
 
-                foreach (isset($listed['inputs']) && is_array($listed['inputs']) ? $listed['inputs'] : [] as $input) {
+                foreach ($listed['inputs'] as $input) {
                     if (is_array($input) && isset($input['key'])) {
                         $keys[] = (string) $input['key'];
                     }
@@ -329,9 +374,9 @@ class Module
         }
 
         $server = $this->requireActiveServer();
-        $sshKey = isset($input['ssh_key']) ? trim((string) $input['ssh_key']) : '';
-        $osTemplate = isset($input['os_template']) ? (string) $input['os_template'] : '';
-        $app = isset($input['app']) ? trim((string) $input['app']) : '';
+        $sshKey = self::trimmedInput($input, 'ssh_key');
+        $osTemplate = self::inputString($input, 'os_template');
+        $app = self::trimmedInput($input, 'app');
 
         $id = (string) $server['id'];
 
@@ -350,7 +395,7 @@ class Module
     private function keysWith(string $id, string $added): array
     {
         try {
-            $current = self::sshKeyList($this->client->sshKeys($id));
+            $current = ClientAreaPresenter::sshKeyList($this->client->sshKeys($id));
         } catch (ApiException $e) {
             if ($e->status() === 404) {
                 return [$added];
@@ -378,7 +423,7 @@ class Module
     public function changeHostname(array $input): string
     {
         $server = $this->requireActiveServer();
-        $hostname = isset($input['hostname']) ? strtolower(trim((string) $input['hostname'])) : '';
+        $hostname = strtolower(self::trimmedInput($input, 'hostname'));
 
         if ($hostname === '') {
             return $this->lang->get('hostname_required');
@@ -399,9 +444,9 @@ class Module
     public function setRdns(array $input): string
     {
         $server = $this->requireActiveServer();
-        $hostname = isset($input['hostname']) ? trim((string) $input['hostname']) : '';
+        $hostname = self::trimmedInput($input, 'hostname');
 
-        $this->client->setRdns((string) $server['id'], isset($input['address']) ? (string) $input['address'] : '', $hostname === '' ? null : $hostname, $this->idempotencyKey('rdns'));
+        $this->client->setRdns((string) $server['id'], self::inputString($input, 'address'), $hostname === '' ? null : $hostname, $this->idempotencyKey('rdns'));
 
         return 'success';
     }
@@ -414,7 +459,7 @@ class Module
     public function installApp(array $input): string
     {
         $server = $this->requireActiveServer();
-        $app = isset($input['app']) ? trim((string) $input['app']) : '';
+        $app = self::trimmedInput($input, 'app');
 
         if ($app === '') {
             return $this->lang->get('app_required');
@@ -450,7 +495,13 @@ class Module
     public function retryApp(array $input): string
     {
         $server = $this->requireActiveServer();
-        $this->client->retryApp((string) $server['id'], isset($input['installation']) ? (string) $input['installation'] : '', $this->idempotencyKey('app-retry'));
+        $installation = self::trimmedInput($input, 'installation');
+
+        if ($installation === '') {
+            return $this->lang->get('app_installation_required');
+        }
+
+        $this->client->retryApp((string) $server['id'], $installation, $this->idempotencyKey('app-retry'));
 
         return 'success';
     }
@@ -467,34 +518,46 @@ class Module
     {
         $server = $this->requireActiveServer();
         $id = (string) $server['id'];
-        $op = isset($input['op']) ? (string) $input['op'] : '';
+        $op = self::inputString($input, 'op');
 
         if ($op === 'ruleset') {
-            $ruleset = isset($input['ruleset']) ? trim((string) $input['ruleset']) : '';
+            $ruleset = self::trimmedInput($input, 'ruleset');
 
             if ($ruleset === '') {
                 return $this->lang->get('firewall_ruleset_required');
             }
 
-            $mode = isset($input['mode']) && $input['mode'] === 'append' ? 'append' : 'replace';
+            $mode = self::inputString($input, 'mode') === 'append' ? 'append' : 'replace';
+
+            if ($mode === 'replace') {
+                $firewall = $this->client->firewall($id);
+                $expected = ClientAreaPresenter::firewallStateHash(
+                    ClientAreaPresenter::policyOf($firewall),
+                    ClientAreaPresenter::firewallRules($firewall)
+                );
+
+                if (!$this->matchesStateHash($input, $expected)) {
+                    return $this->lang->get('firewall_changed');
+                }
+            }
+
             $this->client->applyFirewallRuleset($id, $ruleset, $mode, $this->idempotencyKey('firewall-ruleset'));
 
             return 'success';
         }
 
         $firewall = $this->client->firewall($id);
-        $policy = self::policyOf($firewall);
-        $rules = self::firewallRules($firewall);
+        $policy = ClientAreaPresenter::policyOf($firewall);
+        $rules = ClientAreaPresenter::firewallRules($firewall);
 
-        if (isset($input['state_hash']) && is_string($input['state_hash']) && $input['state_hash'] !== ''
-            && !hash_equals(self::firewallStateHash($policy, $rules), $input['state_hash'])) {
+        if (!$this->matchesStateHash($input, ClientAreaPresenter::firewallStateHash($policy, $rules))) {
             return $this->lang->get('firewall_changed');
         }
 
-        $index = isset($input['index']) && is_numeric($input['index']) ? (int) $input['index'] : -1;
+        $index = isset($input['index']) && is_scalar($input['index']) && is_numeric($input['index']) ? (int) $input['index'] : -1;
 
         if ($op === 'policy') {
-            $policy = isset($input['default_policy']) && $input['default_policy'] === 'drop' ? 'drop' : 'accept';
+            $policy = self::inputString($input, 'default_policy') === 'drop' ? 'drop' : 'accept';
         } elseif ($op === 'add') {
             $rules[] = self::ruleFromForm($input);
         } elseif ($op === 'delete' && isset($rules[$index])) {
@@ -529,11 +592,10 @@ class Module
     {
         $server = $this->requireActiveServer();
         $id = (string) $server['id'];
-        $op = isset($input['op']) ? (string) $input['op'] : '';
-        $current = self::sshKeyList($this->client->sshKeys($id));
+        $op = self::inputString($input, 'op');
+        $current = ClientAreaPresenter::sshKeyList($this->client->sshKeys($id));
 
-        if (isset($input['state_hash']) && is_string($input['state_hash']) && $input['state_hash'] !== ''
-            && !hash_equals(self::sshKeysStateHash($current), $input['state_hash'])) {
+        if (!$this->matchesStateHash($input, ClientAreaPresenter::sshKeysStateHash($current))) {
             return $this->lang->get('ssh_keys_changed');
         }
 
@@ -544,7 +606,7 @@ class Module
         }
 
         if ($op === 'add') {
-            $added = isset($input['public_key']) ? trim((string) $input['public_key']) : '';
+            $added = self::trimmedInput($input, 'public_key');
 
             if ($added === '') {
                 return $this->lang->get('ssh_key_required');
@@ -552,7 +614,7 @@ class Module
 
             $keys[] = $added;
         } elseif ($op === 'delete') {
-            $fingerprint = isset($input['fingerprint']) ? (string) $input['fingerprint'] : '';
+            $fingerprint = self::inputString($input, 'fingerprint');
             $keys = [];
 
             foreach ($current as $key) {
@@ -574,19 +636,17 @@ class Module
     }
 
     /**
-     * Take, roll back to or delete a snapshot (docs/adr/0051); the form's
-     * "op" says which. Proxmotion checks the server's state and slots and
-     * answers with the reason when it refuses.
+     * Take, roll back to or delete a snapshot (docs/adr/0051); the form's "op" says which.
      *
      * @param array<string, mixed> $input from the form
      */
     public function snapshots(array $input): string
     {
-        $op = isset($input['op']) ? (string) $input['op'] : '';
-        $snapshot = isset($input['snapshot']) ? (string) $input['snapshot'] : '';
+        $op = self::inputString($input, 'op');
+        $snapshot = self::trimmedInput($input, 'snapshot');
 
         if ($op === 'take') {
-            $label = isset($input['label']) ? trim((string) $input['label']) : '';
+            $label = self::trimmedInput($input, 'label');
             $this->client->createSnapshot((string) $this->requireActiveServer()['id'], $label, $this->idempotencyKey('snapshot'));
         } elseif ($op === 'rollback' && $snapshot !== '') {
             $this->client->rollbackSnapshot((string) $this->requireActiveServer()['id'], $snapshot, $this->idempotencyKey('snapshot-rollback'));
@@ -600,19 +660,17 @@ class Module
     }
 
     /**
-     * Take, restore or delete a backup (docs/adr/0051 §4); the form's "op"
-     * says which. Proxmotion checks the server's state, slots and backup
-     * storage and answers with the reason when it refuses.
+     * Take, restore or delete a backup (docs/adr/0051 §4); the form's "op" says which.
      *
      * @param array<string, mixed> $input from the form
      */
     public function backups(array $input): string
     {
-        $op = isset($input['op']) ? (string) $input['op'] : '';
-        $backup = isset($input['backup']) ? (string) $input['backup'] : '';
+        $op = self::inputString($input, 'op');
+        $backup = self::trimmedInput($input, 'backup');
 
         if ($op === 'take') {
-            $label = isset($input['label']) ? trim((string) $input['label']) : '';
+            $label = self::trimmedInput($input, 'label');
             $this->client->createBackup((string) $this->requireActiveServer()['id'], $label, $this->idempotencyKey('backup'));
         } elseif ($op === 'restore' && $backup !== '') {
             $this->client->restoreBackup((string) $this->requireActiveServer()['id'], $backup, $this->idempotencyKey('backup-restore'));
@@ -626,67 +684,6 @@ class Module
     }
 
     /**
-     * The keys of GET /servers/{id}/ssh-keys.
-     *
-     * @param array<string, mixed> $data
-     * @return list<array{type: string, fingerprint: string, comment: string, public_key: string}>
-     */
-    private static function sshKeyList(array $data): array
-    {
-        $keys = [];
-
-        foreach (isset($data['ssh_keys']) && is_array($data['ssh_keys']) ? $data['ssh_keys'] : [] as $key) {
-            if (is_array($key) && isset($key['public_key'], $key['fingerprint'])) {
-                $keys[] = [
-                    'type' => isset($key['type']) ? (string) $key['type'] : '',
-                    'fingerprint' => (string) $key['fingerprint'],
-                    'comment' => isset($key['comment']) ? (string) $key['comment'] : '',
-                    'public_key' => (string) $key['public_key'],
-                ];
-            }
-        }
-
-        return $keys;
-    }
-
-    /**
-     * What happens to incoming traffic no rule matches: "accept" or "drop".
-     *
-     * @param array<string, mixed> $firewall
-     */
-    private static function policyOf(array $firewall): string
-    {
-        return isset($firewall['default_policy']) && $firewall['default_policy'] === 'drop' ? 'drop' : 'accept';
-    }
-
-    /**
-     * The rules of a firewall as Proxmotion takes them back.
-     *
-     * @param array<string, mixed> $firewall
-     * @return list<array<string, string|null>>
-     */
-    private static function firewallRules(array $firewall): array
-    {
-        $rules = [];
-
-        foreach (isset($firewall['rules']) && is_array($firewall['rules']) ? $firewall['rules'] : [] as $rule) {
-            if (!is_array($rule)) {
-                continue;
-            }
-
-            $rules[] = [
-                'action' => isset($rule['action']) ? (string) $rule['action'] : 'accept',
-                'protocol' => isset($rule['protocol']) ? (string) $rule['protocol'] : 'tcp',
-                'port' => isset($rule['port']) && $rule['port'] !== '' ? (string) $rule['port'] : null,
-                'source' => isset($rule['source']) && $rule['source'] !== '' ? (string) $rule['source'] : null,
-                'comment' => isset($rule['comment']) && $rule['comment'] !== '' ? (string) $rule['comment'] : null,
-            ];
-        }
-
-        return $rules;
-    }
-
-    /**
      * A new rule from the client area form; Proxmotion validates it.
      *
      * @param array<string, mixed> $input
@@ -695,7 +692,7 @@ class Module
     private static function ruleFromForm(array $input): array
     {
         $text = function (string $key) use ($input) {
-            $value = isset($input[$key]) ? trim((string) $input[$key]) : '';
+            $value = self::trimmedInput($input, $key);
 
             return $value === '' ? null : $value;
         };
@@ -712,16 +709,20 @@ class Module
 
     /**
      * Cancel a running installation, or with a run one of its uninstalls,
-     * upgrades or actions (docs/adr/0030). Possible in any server status: it
-     * only stops a script.
+     * upgrades or actions (docs/adr/0030). Possible in any server status.
      *
      * @param array<string, mixed> $input installation, run (from the form)
      */
     public function cancelApp(array $input): string
     {
         $server = $this->requireServer();
-        $installation = isset($input['installation']) ? (string) $input['installation'] : '';
-        $run = isset($input['run']) ? trim((string) $input['run']) : '';
+        $installation = self::trimmedInput($input, 'installation');
+
+        if ($installation === '') {
+            return $this->lang->get('app_installation_required');
+        }
+
+        $run = self::trimmedInput($input, 'run');
 
         if ($run === '') {
             $this->client->cancelApp((string) $server['id'], $installation, $this->idempotencyKey('app-cancel'));
@@ -740,11 +741,16 @@ class Module
     public function uninstallApp(array $input): string
     {
         $server = $this->requireActiveServer();
-        $this->client->uninstallApp((string) $server['id'], isset($input['installation']) ? (string) $input['installation'] : '', $this->idempotencyKey('app-uninstall'));
+        $installation = self::trimmedInput($input, 'installation');
+
+        if ($installation === '') {
+            return $this->lang->get('app_installation_required');
+        }
+
+        $this->client->uninstallApp((string) $server['id'], $installation, $this->idempotencyKey('app-uninstall'));
 
         return 'success';
     }
-
 
     /**
      * Upgrade an app to its newer version (docs/adr/0016); empty inputs are left out.
@@ -754,15 +760,17 @@ class Module
     public function upgradeApp(array $input): string
     {
         $server = $this->requireActiveServer();
-        $this->client->upgradeApp(
-            (string) $server['id'],
-            isset($input['installation']) ? (string) $input['installation'] : '',
-            $this->filledInputs($input),
-            $this->idempotencyKey('app-upgrade')
-        );
+        $installation = self::trimmedInput($input, 'installation');
+
+        if ($installation === '') {
+            return $this->lang->get('app_installation_required');
+        }
+
+        $this->client->upgradeApp((string) $server['id'], $installation, $this->filledInputs($input), $this->idempotencyKey('app-upgrade'));
 
         return 'success';
     }
+
     /**
      * Run an action of an installed app (e.g. add a VPN client); empty inputs are left out.
      *
@@ -771,19 +779,19 @@ class Module
     public function runAppAction(array $input): string
     {
         $server = $this->requireActiveServer();
-        $action = isset($input['app_action']) ? trim((string) $input['app_action']) : '';
+        $installation = self::trimmedInput($input, 'installation');
+
+        if ($installation === '') {
+            return $this->lang->get('app_installation_required');
+        }
+
+        $action = self::trimmedInput($input, 'app_action');
 
         if (preg_match('/^[a-z][a-z0-9_]{0,39}$/', $action) !== 1) {
             return $this->lang->get('app_action_required');
         }
 
-        $this->client->runAppAction(
-            (string) $server['id'],
-            isset($input['installation']) ? (string) $input['installation'] : '',
-            $action,
-            $this->filledInputs($input),
-            $this->idempotencyKey('app-action')
-        );
+        $this->client->runAppAction((string) $server['id'], $installation, $action, $this->filledInputs($input), $this->idempotencyKey('app-action'));
 
         return 'success';
     }
@@ -796,6 +804,14 @@ class Module
      */
     public function appFile(string $installation, string $output, string $run = ''): ?array
     {
+        $installation = trim($installation);
+        $output = trim($output);
+        $run = trim($run);
+
+        if ($installation === '' || $output === '') {
+            return null;
+        }
+
         $server = $this->requireServer();
         $data = $run === ''
             ? $this->client->installation((string) $server['id'], $installation)
@@ -820,7 +836,6 @@ class Module
      * UsageUpdate (WHMCS's daily cron, once per WHMCS server): the counted
      * traffic of the current period (docs/adr/0039) and the quota of every
      * server of the billing system, written to its WHMCS service in MB.
-     * Disk usage is not known to Proxmotion and left alone.
      */
     public function usageUpdate(UsageStore $store): string
     {
@@ -833,7 +848,6 @@ class Module
         foreach ($this->client->allServers() as $server) {
             $serviceId = isset($server['external_id']) ? (string) $server['external_id'] : '';
 
-            // A terminated server of a service may sit next to its live one; other billing systems' ids are not numbers.
             if (($server['status'] ?? null) === 'terminated' || preg_match('/^[1-9][0-9]{0,18}$/', $serviceId) !== 1 || !isset($server['traffic']) || !is_array($server['traffic'])) {
                 continue;
             }
@@ -851,10 +865,6 @@ class Module
         return 'success';
     }
 
-    /**
-     * Bytes as whole MB for WHMCS's usage statistics, decimal like
-     * Proxmotion's traffic (a 100 GB quota is 100000 MB).
-     */
     private static function megabytes(int $bytes): int
     {
         return (int) round(max(0, $bytes) / 1000000);
@@ -876,7 +886,7 @@ class Module
             'osTemplates' => [],
             'apps' => [],
             'reinstallApps' => [],
-            'addonsUrl' => $this->addonsUrl(),
+            'addonsUrl' => $this->presenter->addonsUrl(),
             'installations' => [],
             'appsBusy' => false,
             'firewall' => null,
@@ -894,70 +904,22 @@ class Module
                 $server = $this->client->server((string) $found['id']);
 
                 if (!empty($server['root_password_available'])) {
-                    $this->storePassword($this->client->fetchPassword((string) $server['id']));
+                    try {
+                        $this->storePassword($this->client->fetchPassword((string) $server['id']));
+                    } catch (ApiException $e) {
+                        // A password endpoint failure never blanks the rest of the overview.
+                    }
                 }
 
-                $vars['server'] = $this->present($server);
+                $vars['server'] = $this->presenter->present($server);
 
                 if ($server['status'] === 'active') {
-                    $id = (string) $server['id'];
-
-                    // Optional sections degrade independently so one missing scope or endpoint never blanks the overview.
-                    try {
-                        // Only the templates this server's package allows (docs/adr/0040).
-                        $vars['osTemplates'] = $this->client->osTemplates($id);
-                    } catch (ApiException $e) {
-                        $vars['osTemplates'] = [];
-                    }
-
-                    try {
-                        foreach ($this->client->installations($id) as $installation) {
-                            // Uninstalls and actions with their outputs (docs/adr/0016), fetched now like the install outputs.
-                            try {
-                                $runs = ($installation['status'] ?? null) === 'removed' ? [] : $this->client->appRuns($id, (string) $installation['id']);
-                            } catch (ApiException $e) {
-                                $runs = [];
-                            }
-
-                            $vars['installations'][] = $this->presentInstallation($installation, $runs);
-                        }
-                    } catch (ApiException $e) {
-                        $vars['installations'] = [];
-                    }
-
-                    try {
-                        $vars['apps'] = array_map([$this, 'presentApp'], $this->client->apps($id));
-                    } catch (ApiException $e) {
-                        $vars['apps'] = [];
-                    }
-
-                    $vars['reinstallApps'] = $vars['osTemplates'] === [] ? [] : $this->reinstallApps($id);
-                    $vars['appsBusy'] = count(array_filter($vars['installations'], function (array $installation) {
-                        return $installation['busy'];
-                    })) > 0;
-
-                    try {
-                        $firewall = $this->client->firewall($id);
-                        $rulesets = [];
-
-                        try {
-                            $rulesets = $this->client->firewallRulesets();
-                        } catch (ApiException $e) {
-                            $rulesets = [];
-                        }
-
-                        $vars['firewall'] = $this->presentFirewall($firewall, $rulesets);
-                    } catch (ApiException $e) {
-                        $vars['firewall'] = null;
-                    }
-
-                    $vars['sshKeys'] = $this->presentSshKeys($id);
-                    $vars['snapshots'] = $this->presentSnapshots($id);
-                    $vars['backups'] = $this->presentBackups($id);
-                }
-
-                if ($server['status'] === 'active' || $server['status'] === 'suspended') {
-                    $vars['usage'] = $this->presentUsage((string) $server['id'], $range);
+                    $this->fillActiveClientArea($vars, (string) $server['id'], $range);
+                } elseif ($server['status'] === 'suspended') {
+                    $usage = $this->client->getMany([
+                        'usage' => '/servers/' . rawurlencode((string) $server['id']) . '/usage?' . http_build_query(['range' => in_array($range, ['day', 'week', 'month', 'year'], true) ? $range : 'day']),
+                    ]);
+                    $vars['usage'] = $this->usageFrom($usage['usage'], $range);
                 }
             }
         } catch (ApiException $e) {
@@ -971,7 +933,120 @@ class Module
     }
 
     /**
-     * Fields on the service page of the WHMCS admin area (English).
+     * Fetch independent active-server endpoints concurrently and populate $vars.
+     *
+     * @param array<string, mixed> $vars
+     */
+    private function fillActiveClientArea(array &$vars, string $id, string $range): void
+    {
+        $encodedId = rawurlencode($id);
+        $validRange = in_array($range, ['day', 'week', 'month', 'year'], true) ? $range : 'day';
+        $responses = $this->client->getMany([
+            'osTemplates' => '/os-templates?server=' . $encodedId,
+            'installations' => '/servers/' . $encodedId . '/apps',
+            'apps' => '/apps?server=' . $encodedId,
+            'firewall' => '/servers/' . $encodedId . '/firewall',
+            'sshKeys' => '/servers/' . $encodedId . '/ssh-keys',
+            'snapshots' => '/servers/' . $encodedId . '/snapshots',
+            'backups' => '/servers/' . $encodedId . '/backups',
+            'usage' => '/servers/' . $encodedId . '/usage?' . http_build_query(['range' => $validRange]),
+        ]);
+
+        $vars['osTemplates'] = self::listPayload($responses['osTemplates']);
+        $vars['apps'] = array_map([$this->presenter, 'presentApp'], self::listPayload($responses['apps']));
+
+        $wave2 = [];
+
+        if ($vars['osTemplates'] !== []) {
+            $wave2['orderApps'] = '/apps?mode=order&server=' . $encodedId;
+        }
+
+        $firewallPayload = $responses['firewall'];
+
+        if (is_array($firewallPayload) && isset($firewallPayload['data']) && is_array($firewallPayload['data'])) {
+            $wave2['rulesets'] = '/firewall-rulesets';
+        }
+
+        $rawInstallations = self::listPayload($responses['installations']);
+
+        foreach ($rawInstallations as $index => $installation) {
+            if (($installation['status'] ?? null) !== 'removed' && isset($installation['id'])) {
+                $wave2['run_' . $index] = '/servers/' . $encodedId . '/apps/' . rawurlencode((string) $installation['id']) . '/runs';
+            }
+        }
+
+        $wave2Responses = $wave2 === [] ? [] : $this->client->getMany($wave2);
+
+        if (isset($wave2Responses['orderApps'])) {
+            $vars['reinstallApps'] = $this->presenter->presentOrderApps(self::listPayload($wave2Responses['orderApps']));
+        }
+
+        foreach ($rawInstallations as $index => $installation) {
+            $runs = isset($wave2Responses['run_' . $index]) ? self::listPayload($wave2Responses['run_' . $index]) : [];
+            $vars['installations'][] = $this->presenter->presentInstallation($installation, $runs);
+        }
+
+        $vars['appsBusy'] = count(array_filter($vars['installations'], function (array $installation) {
+            return $installation['busy'];
+        })) > 0;
+
+        if (is_array($firewallPayload) && isset($firewallPayload['data']) && is_array($firewallPayload['data'])) {
+            $rulesets = isset($wave2Responses['rulesets']) ? self::listPayload($wave2Responses['rulesets']) : [];
+            $vars['firewall'] = $this->presenter->presentFirewall($firewallPayload['data'], $rulesets);
+        }
+
+        if (is_array($responses['sshKeys']) && isset($responses['sshKeys']['data']) && is_array($responses['sshKeys']['data'])) {
+            $vars['sshKeys'] = $this->presenter->presentSshKeysData($responses['sshKeys']['data']);
+        }
+
+        if (is_array($responses['snapshots']) && isset($responses['snapshots']['data']) && is_array($responses['snapshots']['data'])) {
+            $vars['snapshots'] = $this->presenter->presentSnapshotsData($responses['snapshots']['data']);
+        }
+
+        if (is_array($responses['backups']) && isset($responses['backups']['data']) && is_array($responses['backups']['data'])) {
+            $vars['backups'] = $this->presenter->presentBackupsData($responses['backups']['data']);
+        }
+
+        $vars['usage'] = $this->usageFrom($responses['usage'], $validRange);
+    }
+
+    /**
+     * @param array<string, mixed>|ApiException $response
+     * @return list<array<string, mixed>>
+     */
+    private static function listPayload($response): array
+    {
+        if (!is_array($response) || !isset($response['data']) || !is_array($response['data'])) {
+            return [];
+        }
+
+        $items = [];
+
+        foreach ($response['data'] as $item) {
+            if (is_array($item)) {
+                $items[] = $item;
+            }
+        }
+
+        return $items;
+    }
+
+    /**
+     * @param array<string, mixed>|ApiException $response
+     * @return array<string, mixed>|null
+     */
+    private function usageFrom($response, string $range): ?array
+    {
+        if (!is_array($response) || !isset($response['data']) || !is_array($response['data'])) {
+            return null;
+        }
+
+        return $this->presenter->presentUsageData($response['data'], $range);
+    }
+
+    /**
+     * AdminServicesTabFields: a link to the server in Proxmotion, its status
+     * and addresses, read-only. Never throws so saving the service still works.
      *
      * @return array<string, string>
      */
@@ -991,7 +1066,7 @@ class Module
         $url = self::baseUrl($this->params) . '/admin/servers/' . rawurlencode((string) $server['id']);
         $addresses = [];
 
-        foreach ($this->addressesOf($server) as $address) {
+        foreach (ClientAreaPresenter::addressesOf($server) as $address) {
             $addresses[] = htmlspecialchars($address['address'] . ($address['ptr'] !== null ? ' (' . $address['ptr'] . ')' : ''), ENT_QUOTES, 'UTF-8');
         }
 
@@ -1001,12 +1076,11 @@ class Module
             'IP addresses' => $addresses === [] ? '—' : implode('<br>', $addresses),
         ];
 
-        // Suspended by Proxmotion over its traffic quota or a usage limit (docs/adr/0039).
         if (!empty($server['suspension_cause'])) {
             $fields['Server status'] .= '<br>' . htmlspecialchars('Suspended by Proxmotion (' . $server['suspension_cause'] . ')' . (isset($server['suspension_reason']) && is_string($server['suspension_reason']) ? ': ' . $server['suspension_reason'] : ''), ENT_QUOTES, 'UTF-8');
         }
 
-        $traffic = $this->presentTraffic($server, Lang::load('english'));
+        $traffic = $this->presenter->presentTraffic($server, Lang::load('english'));
 
         if ($traffic !== null) {
             $fields['Traffic this period'] = htmlspecialchars($traffic['summary'] . ' — ' . $traffic['details'], ENT_QUOTES, 'UTF-8');
@@ -1016,9 +1090,6 @@ class Module
     }
 
     /**
-     * A product addon of this service was activated: when module setting 6
-     * maps it to a paid app, the server may install that app (docs/adr/0019).
-     *
      * @return string|null the app, or null when the addon is not a paid app
      */
     public function grantAddon(int $addonId, int $serviceAddonId): ?string
@@ -1035,12 +1106,9 @@ class Module
     }
 
     /**
-     * A product addon of this service was cancelled or terminated: the paid
-     * app can no longer be installed (an installed copy stays).
-     *
-     * @return string|null the app, or null when the addon is not a paid app
+     * @return string|null the revoked app, or null when unmapped or kept by another active addon
      */
-    public function revokeAddon(int $addonId): ?string
+    public function revokeAddon(int $addonId, int $serviceAddonId = 0): ?string
     {
         $addons = (new ServerOrder($this->params))->paidAppAddons();
 
@@ -1048,14 +1116,38 @@ class Module
             return null;
         }
 
+        $app = $addons[$addonId];
+        $store = $this->addonsStore();
+
+        if ($store !== null) {
+            foreach ($store->activeAddonIds((int) $this->params['serviceid'], $serviceAddonId) as $activeAddonId) {
+                if (isset($addons[$activeAddonId]) && $addons[$activeAddonId] === $app) {
+                    return null;
+                }
+            }
+        }
+
         $server = $this->server();
 
         // Without a server (terminated) there is nothing left to revoke.
         if ($server !== null) {
-            $this->client->revokeEntitlement((string) $server['id'], $addons[$addonId], $this->idempotencyKey('entitlement-revoke-' . $addonId));
+            $this->client->revokeEntitlement((string) $server['id'], $app, $this->idempotencyKey('entitlement-revoke-' . $addonId));
         }
 
-        return $addons[$addonId];
+        return $app;
+    }
+
+    private function addonsStore(): ?ServiceStore
+    {
+        if ($this->serviceStore !== null) {
+            return $this->serviceStore;
+        }
+
+        if (class_exists('WHMCS\\Database\\Capsule')) {
+            $this->serviceStore = new WhmcsServiceStore();
+        }
+
+        return $this->serviceStore;
     }
 
     /**
@@ -1132,9 +1224,6 @@ class Module
         return isset($task['status']) && $task['status'] === 'succeeded';
     }
 
-    /**
-     * Keep a root password from Proxmotion on the WHMCS service (WHMCS stores it encrypted).
-     */
     private function storePassword(?string $password): void
     {
         if ($password === null || !function_exists('localAPI')) {
@@ -1144,748 +1233,49 @@ class Module
         localAPI('UpdateClientProduct', ['serviceid' => $this->params['serviceid'], 'servicepassword' => $password]);
     }
 
-    /**
-     * A unique key per operation: a retry after a lost connection is recognised by Proxmotion.
-     */
     private function idempotencyKey(string $operation): string
     {
         return 'whmcs-' . $this->params['serviceid'] . '-' . $operation . '-' . bin2hex(random_bytes(8));
     }
 
     /**
-     * The SSH keys for the template (docs/adr/0049), or null from a panel
-     * that does not manage keys yet or could not be reached.
-     *
-     * @return array<string, mixed>|null
+     * @param array<string, mixed> $input
      */
-    private function presentSshKeys(string $id): ?array
+    private function matchesStateHash(array $input, string $expected): bool
     {
-        try {
-            $data = $this->client->sshKeys($id);
-        } catch (ApiException $e) {
-            return null;
-        }
+        $provided = self::inputString($input, 'state_hash');
 
-        $keys = self::sshKeyList($data);
-        // Proxmotion's limit; without one the form stays and Proxmotion refuses what is too many.
-        $max = isset($data['max_keys']) && is_numeric($data['max_keys']) ? (int) $data['max_keys'] : null;
-
-        return [
-            'keys' => array_map(function (array $key) {
-                return [
-                    'fingerprint' => $key['fingerprint'],
-                    'type' => $key['type'],
-                    'comment' => $key['comment'],
-                ];
-            }, $keys),
-            'hash' => self::sshKeysStateHash($keys),
-            'full' => $max !== null && count($keys) >= $max,
-        ];
+        return $provided !== '' && hash_equals($expected, $provided);
     }
 
     /**
-     * Stable digest of the current SSH keys so concurrent client area edits do not silently overwrite each other.
-     *
-     * @param list<array{type: string, fingerprint: string, comment: string, public_key: string}> $keys
+     * @param array<string, mixed> $input
      */
-    private static function sshKeysStateHash(array $keys): string
+    private static function inputString(array $input, string $key): string
     {
-        return hash('sha256', (string) json_encode(array_column($keys, 'public_key')));
+        return isset($input[$key]) && is_scalar($input[$key]) ? (string) $input[$key] : '';
     }
 
     /**
-     * The snapshots for the template (docs/adr/0051), or null when the
-     * server may have none or Proxmotion cannot say (a panel before
-     * snapshots, or an error): the rest of the page still shows.
-     *
-     * @return array<string, mixed>|null
+     * @param array<string, mixed> $input
      */
-    private function presentSnapshots(string $id): ?array
+    private static function trimmedInput(array $input, string $key): string
     {
-        try {
-            $data = $this->client->snapshots($id);
-        } catch (ApiException $e) {
-            return null;
-        }
-
-        $slots = isset($data['slots']) ? (int) $data['slots'] : 0;
-
-        if ($slots === 0) {
-            return null;
-        }
-
-        $items = [];
-
-        foreach (isset($data['snapshots']) && is_array($data['snapshots']) ? $data['snapshots'] : [] as $snapshot) {
-            if (is_array($snapshot) && isset($snapshot['id'])) {
-                $items[] = [
-                    'id' => (string) $snapshot['id'],
-                    'label' => isset($snapshot['label']) && is_string($snapshot['label']) && $snapshot['label'] !== '' ? $snapshot['label'] : $this->lang->get('snapshot_no_label'),
-                    // Date and time as Proxmotion sent them (its own time zone).
-                    'time' => isset($snapshot['created_at']) ? self::panelTime((string) $snapshot['created_at']) : '',
-                ];
-            }
-        }
-
-        $unavailable = isset($data['unavailable_reason']) && is_string($data['unavailable_reason']) ? $data['unavailable_reason'] : null;
-
-        return [
-            'items' => $items,
-            'count' => $this->lang->get('snapshots_count', ['count' => count($items), 'slots' => $slots]),
-            'canTake' => $unavailable === null && count($items) < $slots,
-            'unavailable' => $unavailable,
-        ];
+        return trim(self::inputString($input, $key));
     }
 
-    /**
-     * The backups for the template (docs/adr/0051 §4), or null when the
-     * server may have none or Proxmotion cannot say (a panel before
-     * backups, or an error): the rest of the page still shows.
-     *
-     * @return array<string, mixed>|null
-     */
-    private function presentBackups(string $id): ?array
-    {
-        try {
-            $data = $this->client->backups($id);
-        } catch (ApiException $e) {
-            return null;
-        }
-
-        $slots = isset($data['slots']) ? (int) $data['slots'] : 0;
-
-        if ($slots === 0) {
-            return null;
-        }
-
-        $items = [];
-
-        foreach (isset($data['backups']) && is_array($data['backups']) ? $data['backups'] : [] as $backup) {
-            if (is_array($backup) && isset($backup['id'])) {
-                $items[] = [
-                    'id' => (string) $backup['id'],
-                    'label' => isset($backup['label']) && is_string($backup['label']) && $backup['label'] !== ''
-                        ? $backup['label']
-                        : $this->lang->get(isset($backup['kind']) && $backup['kind'] === 'scheduled' ? 'backup_scheduled' : 'snapshot_no_label'),
-                    // Date and time as Proxmotion sent them (its own time zone).
-                    'time' => isset($backup['created_at']) ? self::panelTime((string) $backup['created_at']) : '',
-                    'size' => isset($backup['size_bytes']) ? self::bytes((int) $backup['size_bytes']) : '',
-                    'system' => isset($backup['os_template']) && is_string($backup['os_template']) ? $backup['os_template'] : '',
-                    'restorable' => !isset($backup['restorable']) || $backup['restorable'] === true,
-                    'reason' => isset($backup['unrestorable_reason']) && is_string($backup['unrestorable_reason']) ? $backup['unrestorable_reason'] : '',
-                ];
-            }
-        }
-
-        $unavailable = isset($data['unavailable_reason']) && is_string($data['unavailable_reason']) ? $data['unavailable_reason'] : null;
-        // Scheduled backups (docs/adr/0051 §6); a panel before them sends no schedule.
-        $schedule = isset($data['schedule']) && in_array($data['schedule'], ['daily', 'weekly'], true) ? $data['schedule'] : null;
-        $next = isset($data['next_scheduled_at']) && is_string($data['next_scheduled_at']) ? self::panelTime($data['next_scheduled_at']) : '';
-
-        return [
-            'items' => $items,
-            'count' => $this->lang->get('snapshots_count', ['count' => count($items), 'slots' => $slots]),
-            'canTake' => $unavailable === null && count($items) < $slots,
-            'unavailable' => $unavailable,
-            'schedule' => $schedule === null ? '' : $this->lang->get('backups_schedule_' . $schedule),
-            'next' => $schedule === null || $next === '' ? '' : $this->lang->get('backups_schedule_next', ['time' => $next]),
-        ];
-    }
-
-    /**
-     * Date and time as Proxmotion sent them (its own time zone), e.g. 2026-11-03 01:10.
-     */
-    private static function panelTime(string $iso): string
-    {
-        return substr(str_replace('T', ' ', $iso), 0, 16);
-    }
-
-    /**
-     * The usage history for the template (docs/adr/0050): links to the
-     * ranges and the charts as SVG. Null when Proxmotion cannot say (a panel
-     * before usage history, or an error): the rest of the page still shows.
-     *
-     * @return array<string, mixed>|null
-     */
-    private function presentUsage(string $id, string $range): ?array
-    {
-        $ranges = ['day', 'week', 'month', 'year'];
-        $range = in_array($range, $ranges, true) ? $range : 'day';
-
-        try {
-            $usage = $this->client->usage($id, $range);
-        } catch (ApiException $e) {
-            return null;
-        }
-
-        $points = isset($usage['points']) && is_array($usage['points']) ? array_values($usage['points']) : [];
-        $buckets = isset($usage['traffic']['buckets']) && is_array($usage['traffic']['buckets']) ? array_values($usage['traffic']['buckets']) : [];
-        $interval = isset($usage['traffic']['interval']) && in_array($usage['traffic']['interval'], ['hour', 'day', 'period'], true) ? (string) $usage['traffic']['interval'] : 'day';
-        $from = isset($usage['from']) ? (string) $usage['from'] : '';
-        $to = isset($usage['to']) ? (string) $usage['to'] : '';
-        $seconds = isset($usage['interval_seconds']) ? max(1, (int) $usage['interval_seconds']) : 300;
-        // Times as Proxmotion sent them (its own time zone), as precise as a point or bucket:
-        // the time of day for 5-minute samples and hours of the last day, date and time for
-        // the hours of a week or month, the date for days and the month for traffic periods.
-        $time = function ($iso) use ($range) {
-            if ($range === 'day') {
-                return (string) substr($iso, 11, 5);
-            }
-
-            return $range === 'year' ? (string) substr($iso, 0, 10) : substr($iso, 0, 10) . ' ' . substr($iso, 11, 5);
-        };
-        $bucketTime = function ($iso) use ($interval) {
-            if ($interval === 'hour') {
-                return (string) substr($iso, 11, 5);
-            }
-
-            return $interval === 'period' ? (string) substr($iso, 0, 7) : (string) substr($iso, 0, 10);
-        };
-        $percent = function ($value) {
-            return round($value, 1) . '%';
-        };
-        $traffic = function ($value) {
-            return Module::bytes((int) $value);
-        };
-        $in = 0;
-        $out = 0;
-
-        foreach ($buckets as $bucket) {
-            $in += isset($bucket['in_bytes']) ? (int) $bucket['in_bytes'] : 0;
-            $out += isset($bucket['out_bytes']) ? (int) $bucket['out_bytes'] : 0;
-        }
-
-        return [
-            'ranges' => array_map(function ($value) use ($range) {
-                return ['value' => $value, 'label' => $this->lang->get('usage_range_' . $value), 'active' => $value === $range];
-            }, $ranges),
-            'empty' => $points === [],
-            'cpu' => UsageChart::line($points, ['cpu_percent' => $this->lang->get('usage_cpu')], $from, $to, $seconds, 100.0, $percent, $time),
-            'network' => UsageChart::line($points, ['net_in_rate' => $this->lang->get('usage_in'), 'net_out_rate' => $this->lang->get('usage_out')], $from, $to, $seconds, null, [self::class, 'bitRate'], $time),
-            'trafficTitle' => $this->lang->get('usage_traffic_' . $interval),
-            'traffic' => UsageChart::bars($buckets, ['in_bytes' => $this->lang->get('usage_in'), 'out_bytes' => $this->lang->get('usage_out')], $from, $to, $traffic, $bucketTime),
-            'trafficTotal' => $this->lang->get('usage_traffic_total', ['in' => self::bytes($in), 'out' => self::bytes($out)]),
-        ];
-    }
-
-    /**
-     * Bytes per second in bits like port speeds: "820 Kbps", "12.4 Mbps".
-     */
     public static function bitRate(float $bytesPerSecond): string
     {
-        $value = max(0.0, $bytesPerSecond) * 8;
-        $units = ['bps', 'Kbps', 'Mbps', 'Gbps', 'Tbps'];
-        $unit = 0;
-
-        while ($value >= 1000 && $unit < count($units) - 1) {
-            $value /= 1000;
-            $unit++;
-        }
-
-        return rtrim(rtrim(number_format($value, 1, '.', ''), '0'), '.') . ' ' . $units[$unit];
+        return ClientAreaPresenter::bitRate($bytesPerSecond);
     }
 
-    /**
-     * The firewall for the template (docs/adr/0035).
-     *
-     * @param array<string, mixed> $firewall
-     * @param list<array<string, mixed>> $rulesets
-     * @return array<string, mixed>
-     */
-    private function presentFirewall(array $firewall, array $rulesets): array
-    {
-        $policy = self::policyOf($firewall);
-        $rawRules = self::firewallRules($firewall);
-        $rules = [];
-
-        foreach ($rawRules as $index => $rule) {
-            $rules[] = [
-                'index' => $index,
-                'action' => $this->lang->get($rule['action'] === 'drop' ? 'firewall_block' : 'firewall_allow'),
-                'allows' => $rule['action'] !== 'drop',
-                'protocol' => $rule['protocol'] === 'any' ? $this->lang->get('firewall_any') : strtoupper((string) $rule['protocol']),
-                'port' => $rule['port'] !== null ? $rule['port'] : $this->lang->get('firewall_all_ports'),
-                'source' => $rule['source'] !== null ? $rule['source'] : $this->lang->get('firewall_anywhere'),
-                'comment' => $rule['comment'],
-                'first' => $index === 0,
-                'last' => false,
-            ];
-        }
-
-        if ($rules !== []) {
-            $rules[count($rules) - 1]['last'] = true;
-        }
-
-        $apps = [];
-
-        foreach (isset($firewall['app_rules']) && is_array($firewall['app_rules']) ? $firewall['app_rules'] : [] as $rule) {
-            if (is_array($rule) && isset($rule['app'], $rule['protocol'], $rule['port'])) {
-                $apps[] = ['app' => (string) $rule['app'], 'port' => (int) $rule['port'], 'protocol' => strtoupper((string) $rule['protocol'])];
-            }
-        }
-
-        return [
-            'blocks' => $policy === 'drop',
-            'hash' => self::firewallStateHash($policy, $rawRules),
-            'rules' => $rules,
-            'appRules' => $apps,
-            'rulesets' => array_map(function (array $ruleset) {
-                return [
-                    'id' => isset($ruleset['id']) ? (string) $ruleset['id'] : '',
-                    'name' => isset($ruleset['name']) ? (string) $ruleset['name'] : '',
-                    'description' => isset($ruleset['description']) && is_string($ruleset['description']) ? $ruleset['description'] : '',
-                ];
-            }, $rulesets),
-        ];
-    }
-
-    /**
-     * @param list<array<string, mixed>> $rules
-     */
-    private static function firewallStateHash(string $policy, array $rules): string
-    {
-        return hash('sha256', (string) json_encode(['policy' => $policy, 'rules' => $rules]));
-    }
-
-    /**
-     * @param array<string, mixed> $server
-     * @return array<string, mixed>
-     */
-    private function present(array $server): array
-    {
-        $resources = isset($server['resources']) && is_array($server['resources']) ? $server['resources'] : [];
-        $status = (string) $server['status'];
-        $power = isset($server['power_state']) && is_string($server['power_state']) ? $server['power_state'] : null;
-
-        return [
-            'id' => $server['id'],
-            'hostname' => $server['hostname'],
-            'status' => $status,
-            'statusLabel' => $this->lang->get('status_' . $status),
-            'active' => $status === 'active',
-            'busy' => in_array($status, ['pending', 'provisioning', 'reinstalling', 'terminating'], true),
-            'rebootRequired' => !empty($server['reboot_required']),
-            'power' => $power,
-            'powerLabel' => $this->lang->get($power === 'running' || $power === 'stopped' ? 'power_' . $power : 'power_unknown'),
-            'os' => isset($server['os_template']['name']) ? $server['os_template']['name'] : null,
-            'location' => isset($server['location']['name']) ? $server['location']['name'] : null,
-            'cpu' => $this->lang->get('cpu_cores', ['count' => isset($resources['cpu_cores']) ? (int) $resources['cpu_cores'] : 0]),
-            'memory' => $this->lang->get('memory', ['size' => self::size(isset($resources['memory_mib']) ? (int) $resources['memory_mib'] : 0)]),
-            'disk' => $this->lang->get('disk', ['size' => self::size(isset($resources['disk_mib']) ? (int) $resources['disk_mib'] : 0)]),
-            'addresses' => $this->addressesOf($server),
-            'traffic' => $this->presentTraffic($server, $this->lang),
-            'suspension' => $status === 'suspended' ? $this->presentSuspension($server) : null,
-            'reinstalls' => $this->presentReinstalls($server),
-        ];
-    }
-
-    /**
-     * How many reinstalls are left (docs/adr/0045); allowed is false when
-     * none are, so the form is not shown. Null when unlimited or Proxmotion
-     * does not say (a panel before reinstall limits).
-     *
-     * @param array<string, mixed> $server
-     * @return array{allowed: bool, message: string}|null
-     */
-    private function presentReinstalls(array $server): ?array
-    {
-        if (!isset($server['reinstalls']) || !is_array($server['reinstalls']) || !isset($server['reinstalls']['limit'])) {
-            return null;
-        }
-
-        $reinstalls = $server['reinstalls'];
-        $replace = [
-            'limit' => (string) (int) $reinstalls['limit'],
-            'days' => (string) (isset($reinstalls['period_days']) ? (int) $reinstalls['period_days'] : 0),
-            'remaining' => (string) (isset($reinstalls['remaining']) ? (int) $reinstalls['remaining'] : 0),
-        ];
-
-        if ((int) $reinstalls['limit'] === 0) {
-            return ['allowed' => false, 'message' => $this->lang->get('reinstalls_not_allowed')];
-        }
-
-        if ($replace['remaining'] === '0') {
-            $time = isset($reinstalls['available_at']) ? (string) $reinstalls['available_at'] : '';
-
-            return ['allowed' => false, 'message' => $this->lang->get('reinstalls_none_left', $replace + [
-                // Proxmotion's time zone, as it sent the time.
-                'time' => preg_match('/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/', $time, $match) === 1 ? $match[1] . ' ' . $match[2] : $time,
-            ])];
-        }
-
-        return ['allowed' => true, 'message' => $this->lang->get('reinstalls_left', $replace)];
-    }
-
-    /**
-     * The traffic of the current period against the quota (docs/adr/0039), or
-     * null when Proxmotion does not say (a panel before traffic accounting).
-     *
-     * @param array<string, mixed> $server
-     * @return array{used: string, quota: string|null, percent: int|null, over: bool, summary: string, details: string, resets: string}|null
-     */
-    private function presentTraffic(array $server, Lang $lang): ?array
-    {
-        if (!isset($server['traffic']) || !is_array($server['traffic'])) {
-            return null;
-        }
-
-        $traffic = $server['traffic'];
-        $used = isset($traffic['counted_bytes']) ? max(0, (int) $traffic['counted_bytes']) : 0;
-        $quota = isset($server['resources']['traffic_bytes']) ? (int) $server['resources']['traffic_bytes'] : 0;
-        $percent = $quota > 0 ? (int) min(100, floor($used * 100.0 / $quota)) : null;
-        $resets = self::dateOf(isset($traffic['period_end']) ? (string) $traffic['period_end'] : '');
-        $replace = [
-            'used' => self::bytes($used),
-            'quota' => $quota > 0 ? self::bytes($quota) : '',
-            'percent' => $percent !== null ? $percent : 0,
-            'received' => self::bytes(isset($traffic['in_bytes']) ? (int) $traffic['in_bytes'] : 0),
-            'sent' => self::bytes(isset($traffic['out_bytes']) ? (int) $traffic['out_bytes'] : 0),
-            'date' => $resets,
-        ];
-
-        return [
-            'used' => $replace['used'],
-            'quota' => $quota > 0 ? $replace['quota'] : null,
-            'percent' => $percent,
-            'over' => $quota > 0 && $used >= $quota,
-            'summary' => $lang->get($quota > 0 ? 'traffic_of_quota' : 'traffic_no_limit', $replace),
-            'details' => $lang->get('traffic_details', $replace),
-            'resets' => $resets,
-        ];
-    }
-
-    /**
-     * Why Proxmotion suspended the server itself (docs/adr/0039), or null
-     * when the suspension is WHMCS's or an administrator's.
-     *
-     * @param array<string, mixed> $server
-     * @return array{cause: string, message: string, reason: string|null}|null
-     */
-    private function presentSuspension(array $server): ?array
-    {
-        $cause = isset($server['suspension_cause']) && is_string($server['suspension_cause']) ? $server['suspension_cause'] : '';
-
-        if ($cause !== 'traffic' && $cause !== 'usage') {
-            return null;
-        }
-
-        return [
-            'cause' => $cause,
-            'message' => $this->lang->get('suspended_' . $cause, [
-                'date' => self::dateOf(isset($server['traffic']['period_end']) ? (string) $server['traffic']['period_end'] : ''),
-            ]),
-            // Proxmotion's English explanation, e.g. "Traffic quota exceeded: 101 GB of 100 GB."
-            'reason' => isset($server['suspension_reason']) && is_string($server['suspension_reason']) ? $server['suspension_reason'] : null,
-        ];
-    }
-
-    /**
-     * The date of an ISO 8601 time as Proxmotion sent it (its own time zone).
-     */
-    private static function dateOf(string $time): string
-    {
-        return preg_match('/^\d{4}-\d{2}-\d{2}/', $time, $match) === 1 ? $match[0] : '';
-    }
-
-    /**
-     * Traffic in bytes as "512 MB", "4.2 GB" or "1.5 TB", in decimal units
-     * like Proxmotion shows traffic (1 GB = 10⁹ bytes, as the traffic_gb option).
-     */
     public static function bytes(int $bytes): string
     {
-        $bytes = max(0, $bytes);
-
-        if ($bytes < 1000000000) {
-            return (int) round($bytes / 1000000) . ' MB';
-        }
-
-        $value = $bytes >= 1000000000000 ? $bytes / 1000000000000 : $bytes / 1000000000;
-
-        return rtrim(rtrim(number_format($value, 1, '.', ''), '0'), '.') . ($bytes >= 1000000000000 ? ' TB' : ' GB');
+        return ClientAreaPresenter::bytes($bytes);
     }
 
-    /**
-     * An installable app with its form inputs, labels in the customer's language.
-     *
-     * @param array<string, mixed> $app
-     * @return array<string, mixed>
-     */
-    private function presentApp(array $app): array
-    {
-        return [
-            'id' => (string) $app['id'],
-            'name' => (string) $app['name'],
-            'description' => $this->text(isset($app['description']) ? $app['description'] : null, ''),
-            'inputs' => $this->presentInputs(isset($app['inputs']) && is_array($app['inputs']) ? $app['inputs'] : []),
-            // docs/adr/0019: a paid app the server has no right to yet is offered to buy instead.
-            'paid' => isset($app['billing']) && $app['billing'] === 'paid',
-            'buy' => isset($app['entitled']) && $app['entitled'] === false,
-            'licence_required' => isset($app['license']) && $app['license'] === 'external',
-        ];
-    }
-
-    /**
-     * Apps the reinstall form offers (docs/adr/0016 §5): those that fit the
-     * server, that it may install (paid ones need an entitlement) and that
-     * need no input without a default, since the form only picks the app.
-     *
-     * @return list<array<string, mixed>>
-     */
-    private function reinstallApps(string $serverId): array
-    {
-        $apps = [];
-
-        try {
-            $listed = $this->client->orderApps(null, $serverId);
-        } catch (ApiException $e) {
-            // Reinstalling still works without an app (e.g. a panel before mode=order).
-            return [];
-        }
-
-        foreach ($listed as $app) {
-            if (isset($app['entitled']) && $app['entitled'] === false) {
-                continue;
-            }
-
-            foreach (isset($app['inputs']) && is_array($app['inputs']) ? $app['inputs'] : [] as $input) {
-                if (is_array($input) && !empty($input['required']) && (!isset($input['default']) || $input['default'] === '')) {
-                    continue 2;
-                }
-            }
-
-            $apps[] = ['id' => (string) $app['id'], 'name' => (string) $app['name']];
-        }
-
-        return $apps;
-    }
-
-    /**
-     * Where the customer buys addons of this service (paid apps, docs/adr/0019).
-     */
-    private function addonsUrl(): string
-    {
-        return 'cart.php?gid=addons&pid=' . rawurlencode((string) $this->params['serviceid']);
-    }
-
-    /**
-     * Form fields of declared inputs (an app's or an action's), labels in the customer's language.
-     *
-     * @param array<mixed> $declared
-     * @return list<array<string, mixed>>
-     */
-    private function presentInputs(array $declared): array
-    {
-        $inputs = [];
-
-        foreach ($declared as $input) {
-            if (!is_array($input) || !isset($input['key'], $input['type'])) {
-                continue;
-            }
-
-            $inputs[] = [
-                'key' => (string) $input['key'],
-                'type' => (string) $input['type'],
-                'label' => $this->text(isset($input['label']) ? $input['label'] : null, (string) $input['key']),
-                'required' => !empty($input['required']),
-                'default' => isset($input['default']) && is_scalar($input['default']) ? (is_bool($input['default']) ? ($input['default'] ? '1' : '0') : (string) $input['default']) : '',
-                'options' => isset($input['options']) && is_array($input['options']) ? array_values(array_map('strval', $input['options'])) : [],
-                'min' => isset($input['min']) ? (int) $input['min'] : null,
-                'max' => isset($input['max']) ? (int) $input['max'] : null,
-            ];
-        }
-
-        return $inputs;
-    }
-
-    /**
-     * An installation with its status, outputs (texts shown, files as download
-     * links), what can be done with it and its latest runs (docs/adr/0016).
-     *
-     * @param array<string, mixed> $installation
-     * @param list<array<string, mixed>> $runs
-     * @return array<string, mixed>
-     */
-    private function presentInstallation(array $installation, array $runs = []): array
-    {
-        $status = (string) $installation['status'];
-        $actions = [];
-
-        foreach (isset($installation['actions']) && is_array($installation['actions']) ? $installation['actions'] : [] as $action) {
-            if (is_array($action) && isset($action['key'])) {
-                $actions[] = [
-                    'key' => (string) $action['key'],
-                    'label' => $this->text(isset($action['label']) ? $action['label'] : null, (string) $action['key']),
-                    'inputs' => $this->presentInputs(isset($action['inputs']) && is_array($action['inputs']) ? $action['inputs'] : []),
-                ];
-            }
-        }
-
-        $presentedRuns = [];
-
-        foreach ($runs as $run) {
-            $presentedRuns[] = $this->presentRun($run, $actions);
-        }
-
-        return [
-            'id' => (string) $installation['id'],
-            'name' => isset($installation['app']['name']) ? (string) $installation['app']['name'] : '',
-            'status' => $status,
-            'statusLabel' => $this->lang->get('app_status_' . $status),
-            'busy' => in_array($status, ['queued', 'installing', 'uninstalling', 'upgrading'], true),
-            'failed' => $status === 'failed',
-            'canCancel' => $status === 'installing',
-            'danger' => in_array($status, ['failed', 'uninstall_failed', 'upgrade_failed'], true),
-            'progress' => isset($installation['progress']) ? (int) $installation['progress'] : 0,
-            'error' => isset($installation['error']) && is_string($installation['error']) ? $installation['error'] : null,
-            'outputs' => $this->presentOutputs($installation),
-            'canUninstall' => !empty($installation['can_uninstall']),
-            'upgrade' => $this->presentUpgrade($installation),
-            'actions' => $actions,
-            'runs' => $presentedRuns,
-            'runBusy' => count(array_filter($presentedRuns, function (array $run) {
-                return $run['busy'];
-            })) > 0,
-        ];
-    }
-
-    /**
-     * The newer version the installation can be upgraded to with the inputs it adds, or null.
-     *
-     * @param array<string, mixed> $installation
-     * @return array{version: string, label: string, inputs: list<array<string, mixed>>}|null
-     */
-    private function presentUpgrade(array $installation): ?array
-    {
-        $upgrade = isset($installation['upgrade']) && is_array($installation['upgrade']) ? $installation['upgrade'] : null;
-
-        if ($upgrade === null || !isset($upgrade['version'])) {
-            return null;
-        }
-
-        return [
-            'version' => (string) $upgrade['version'],
-            'label' => $this->lang->get('app_upgrade_to', ['version' => (string) $upgrade['version']]),
-            'inputs' => $this->presentInputs(isset($upgrade['inputs']) && is_array($upgrade['inputs']) ? $upgrade['inputs'] : []),
-        ];
-    }
-
-    /**
-     * An uninstall, upgrade or action run with its status and outputs.
-     *
-     * @param array<string, mixed> $run
-     * @param list<array<string, mixed>> $actions the installation's actions (for their labels)
-     * @return array<string, mixed>
-     */
-    private function presentRun(array $run, array $actions): array
-    {
-        $status = (string) $run['status'];
-        $label = $this->lang->get('app_uninstall');
-
-        if (($run['kind'] ?? null) === 'upgrade') {
-            $label = $this->lang->get('app_upgrade_to', ['version' => isset($run['target_version']) ? (string) $run['target_version'] : '']);
-        }
-
-        if (($run['kind'] ?? null) === 'action') {
-            $label = isset($run['action']) ? (string) $run['action'] : '';
-
-            foreach ($actions as $action) {
-                if ($action['key'] === $label) {
-                    $label = $action['label'];
-                }
-            }
-        }
-
-        return [
-            'id' => (string) $run['id'],
-            'label' => $label,
-            'status' => $status,
-            'statusLabel' => $this->lang->get('app_run_status_' . $status),
-            'busy' => in_array($status, ['queued', 'running'], true),
-            'failed' => $status === 'failed',
-            'canCancel' => $status === 'running',
-            'error' => isset($run['error']) && is_string($run['error']) ? $run['error'] : null,
-            'outputs' => $this->presentOutputs($run),
-        ];
-    }
-
-    /**
-     * @param array<string, mixed> $item an installation or a run
-     * @return list<array<string, mixed>>
-     */
-    private function presentOutputs(array $item): array
-    {
-        $outputs = [];
-
-        foreach (isset($item['outputs']) && is_array($item['outputs']) ? $item['outputs'] : [] as $output) {
-            if (!is_array($output) || !isset($output['key'])) {
-                continue;
-            }
-
-            $value = isset($output['value']) && is_string($output['value']) ? $output['value'] : null;
-
-            $outputs[] = [
-                'key' => (string) $output['key'],
-                'label' => $this->text(isset($output['label']) ? $output['label'] : null, (string) $output['key']),
-                'file' => ($output['type'] ?? null) === 'file',
-                'url' => ($output['type'] ?? null) === 'url' && $value !== null && preg_match('/^https?:\/\//i', $value) === 1,
-                'value' => $value,
-                'filename' => isset($output['filename']) && is_string($output['filename']) ? $output['filename'] : null,
-            ];
-        }
-
-        return $outputs;
-    }
-
-    /**
-     * A recipe text ({en, tr}) in the customer's language.
-     *
-     * @param mixed $text
-     */
-    private function text($text, string $fallback): string
-    {
-        if (!is_array($text) || !isset($text['en'])) {
-            return $fallback;
-        }
-
-        $locale = $this->lang->get('locale');
-
-        return isset($text[$locale]) && is_string($text[$locale]) ? $text[$locale] : (string) $text['en'];
-    }
-
-    /**
-     * @param array<string, mixed> $server
-     * @return list<array{address: string, version: int, ptr: string|null}>
-     */
-    private function addressesOf(array $server): array
-    {
-        $addresses = [];
-
-        foreach (isset($server['addresses']) && is_array($server['addresses']) ? $server['addresses'] : [] as $address) {
-            if (is_array($address) && isset($address['address'])) {
-                $addresses[] = [
-                    'address' => (string) $address['address'],
-                    'version' => isset($address['version']) ? (int) $address['version'] : 4,
-                    'ptr' => isset($address['ptr']) && is_string($address['ptr']) ? $address['ptr'] : null,
-                ];
-            }
-        }
-
-        return $addresses;
-    }
-
-    /**
-     * MiB as "512 MB", "4 GB" or "1.5 TB".
-     */
     public static function size(int $mib): string
     {
-        if ($mib >= 1024 * 1024) {
-            return rtrim(rtrim(number_format($mib / 1024 / 1024, 1, '.', ''), '0'), '.') . ' TB';
-        }
-
-        if ($mib >= 1024) {
-            return rtrim(rtrim(number_format($mib / 1024, 1, '.', ''), '0'), '.') . ' GB';
-        }
-
-        return $mib . ' MB';
+        return ClientAreaPresenter::size($mib);
     }
 }
