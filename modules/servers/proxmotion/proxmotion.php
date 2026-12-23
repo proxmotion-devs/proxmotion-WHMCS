@@ -767,6 +767,10 @@ function proxmotion_openPanelLink(array $params, string $action, string $unavail
     }
 
     if ($url === '' || !proxmotion_isPanelUrl($url, Module::baseUrl($params))) {
+        if ($url !== '') {
+            proxmotion_logRefusedUrl('panel link', $url, Module::baseUrl($params));
+        }
+
         return Module::fromParams($params)->lang()->get($unavailable);
     }
 
@@ -810,6 +814,22 @@ function proxmotion_isPanelUrl(string $url, string $baseUrl): bool
 
     // http → https on the default ports is the same panel.
     return $targetPort === $panelPort || ($panelScheme !== $targetScheme && !isset($target['port']) && !isset($panel['port']));
+}
+
+/**
+ * Says in the module log why a link of the panel was not opened: the usual
+ * cause is a WHMCS server whose hostname is not the panel's APP_URL. Only the
+ * addresses are logged, never the signed link.
+ */
+function proxmotion_logRefusedUrl(string $action, string $url, string $baseUrl): void
+{
+    $parts = parse_url($url);
+    $address = is_array($parts) && isset($parts['scheme'], $parts['host'])
+        ? $parts['scheme'] . '://' . $parts['host'] . (isset($parts['port']) ? ':' . $parts['port'] : '')
+        : 'an unreadable address';
+
+    logModuleCall('proxmotion', $action, '', 'The link was not opened: it points to ' . $address . ', but this WHMCS server is set to ' . $baseUrl
+        . '. Hostname, port and Secure of the WHMCS server must match the address in Proxmotion\'s APP_URL.', '', []);
 }
 
 /**
