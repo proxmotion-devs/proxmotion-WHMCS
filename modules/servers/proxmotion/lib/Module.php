@@ -10,7 +10,7 @@ namespace Proxmotion\Whmcs;
 class Module
 {
     /** Waits for a password reset to finish before showing the new password. */
-    const RESET_WAIT_SECONDS = 4;
+    const RESET_WAIT_SECONDS = 20;
 
     /** How many of the newest backups the overview reads the exports of (Proxmotion allows 120 requests a minute). */
     const BACKUPS_WITH_EXPORTS = 10;

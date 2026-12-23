@@ -30,7 +30,9 @@ service. A password reset in the client area stores the new password there as we
    IP address. Copy the token: it is shown once.
 3. In WHMCS: *System Settings → Servers → Add New Server*:
    - **Module:** Proxmotion
-   - **Hostname:** your panel's hostname, e.g. `panel.example.com`
+   - **Hostname:** your panel's hostname, e.g. `panel.example.com`. It must be the
+     address customers open, the one in Proxmotion's `APP_URL` (with its port, if any):
+     the module sends customers only to that address
    - **Password:** the API token (`pmx_…`)
    - **Secure:** checked (the panel must have a valid TLS certificate)
    - **Test Connection** must succeed.
@@ -328,6 +330,9 @@ answers `503` and Proxmotion sends the event again later.
 - Webhook deliveries fail with `401`: the access hash of the WHMCS server is not the
   endpoint's current signing secret (it changes when it is replaced in Proxmotion).
   With `400` and "too old": the clocks of WHMCS and Proxmotion differ.
+- The console or a backup download could not be opened: the module log has a
+  `panel link` entry with the address of the link when it differs from the WHMCS server's hostname, port or
+  *Secure* setting. Set them to the address in Proxmotion's `APP_URL`.
 - 404 for a server: each billing system only sees its own servers; the service
   must have been created through this billing system's token (or assigned to the
   billing system in Proxmotion).
