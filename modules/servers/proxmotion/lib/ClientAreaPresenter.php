@@ -465,7 +465,7 @@ class ClientAreaPresenter
 
     /**
      * @param array<string, mixed> $server
-     * @return array{used: string, quota: string|null, percent: int|null, over: bool, summary: string, details: string, resets: string}|null
+     * @return array{used: string, quota: string|null, percent: int|null, over: bool, notice: string|null, summary: string, details: string, resets: string}|null
      */
     public function presentTraffic(array $server, Lang $lang): ?array
     {
@@ -487,11 +487,21 @@ class ClientAreaPresenter
             'date' => $resets,
         ];
 
+        $over = $quota > 0 && $used >= $quota;
+        // The lower port speed Proxmotion gave it over its quota (docs/adr/0087); an older panel sends none.
+        $speed = isset($traffic['throttled_mbps']) ? (int) $traffic['throttled_mbps'] : 0;
+        $notice = $over ? $lang->get('traffic_over') : null;
+
+        if ($speed > 0) {
+            $notice = $lang->get('traffic_slowed', ['speed' => $speed, 'date' => $resets]);
+        }
+
         return [
             'used' => $replace['used'],
             'quota' => $quota > 0 ? $replace['quota'] : null,
             'percent' => $percent,
-            'over' => $quota > 0 && $used >= $quota,
+            'over' => $over,
+            'notice' => $notice,
             'summary' => $lang->get($quota > 0 ? 'traffic_of_quota' : 'traffic_no_limit', $replace),
             'details' => $lang->get('traffic_details', $replace),
             'resets' => $resets,

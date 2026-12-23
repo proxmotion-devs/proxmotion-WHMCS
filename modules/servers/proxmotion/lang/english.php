@@ -20,6 +20,7 @@ return [
     'traffic_no_limit' => ':used (no limit)',
     'traffic_details' => 'Received :received, sent :sent. Starts again on :date.',
     'traffic_over' => 'The monthly traffic is used up.',
+    'traffic_slowed' => 'The monthly traffic is used up. Your server stays online at :speed Mbps, without a traffic limit, until :date.',
     'addresses' => 'IP addresses',
     'reverse_dns' => 'Reverse DNS',
     'set_reverse_dns' => 'Save',

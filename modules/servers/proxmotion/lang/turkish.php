@@ -20,6 +20,7 @@ return [
     'traffic_no_limit' => ':used (sınırsız)',
     'traffic_details' => 'Gelen :received, giden :sent. :date tarihinde sıfırlanır.',
     'traffic_over' => 'Aylık trafik kotası doldu.',
+    'traffic_slowed' => 'Aylık trafik kotası doldu. Sunucunuz :date tarihine kadar :speed Mbps hızla ve trafik sınırı olmadan açık kalır.',
     'addresses' => 'IP adresleri',
     'reverse_dns' => 'Ters DNS',
     'set_reverse_dns' => 'Kaydet',
