@@ -24,6 +24,9 @@ class FakeStepUpStore implements StepUpStore
     /** @var bool */
     public $delivers = true;
 
+    /** @var string|null the database error of create() */
+    public $failure;
+
     /** @var bool whether another request consumes the challenge first */
     public $losesRace = false;
 
@@ -34,6 +37,10 @@ class FakeStepUpStore implements StepUpStore
 
     public function create(array $challenge): void
     {
+        if ($this->failure !== null) {
+            throw new \RuntimeException($this->failure);
+        }
+
         $this->rows[(string) $challenge['id']] = $challenge;
     }
 

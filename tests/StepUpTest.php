@@ -430,6 +430,34 @@ class StepUpTest extends ModuleTestCase
         unset($GLOBALS['_SESSION']);
     }
 
+    public function test_an_api_call_within_a_customers_request_is_the_customer()
+    {
+        unset($GLOBALS['_SESSION']);
+        $this->assertTrue(proxmotion_isStaff(true, false));
+        $this->assertTrue(proxmotion_isStaff(false, true));
+        $this->assertFalse(proxmotion_isStaff(false, false));
+
+        $_SESSION = ['uid' => 7];
+        $this->assertFalse(proxmotion_isStaff(false, true));
+        $this->assertTrue(proxmotion_isStaff(true, true));
+        unset($GLOBALS['_SESSION']);
+    }
+
+    public function test_a_failing_database_refuses_without_showing_its_error()
+    {
+        $this->serviceHas($this->server());
+        $this->store->failure = 'SQLSTATE[42000] insert into mod_proxmotion_challenges values (verifier)';
+        $module = $this->module();
+        $module->requireVerification($this->stepUp());
+
+        $message = $this->refused(function () use ($module) {
+            $module->power('stop');
+        })[1];
+        $this->assertStringContainsString('could not be verified', $message);
+        $this->assertStringNotContainsString('SQLSTATE', (string) json_encode($GLOBALS['whmcs_calls']));
+        $this->assertSame([], $this->store->sent);
+    }
+
     public function test_only_the_owner_of_the_service_can_be_verified()
     {
         $lang = Lang::forParams([]);

@@ -170,6 +170,15 @@ function proxmotion_run(array $params, callable $command, bool $customer = false
 }
 
 /**
+ * Whether an administrator or WHMCS's API acts. An extension may use the API
+ * within a customer's request: with a client signed in, it is the customer.
+ */
+function proxmotion_isStaff(bool $adminArea, bool $api): bool
+{
+    return $adminArea || ($api && proxmotion_signedInClient() === 0);
+}
+
+/**
  * Runs a state-changing client area action: outside the admin area and
  * WHMCS's API (ModuleCustom), only POST requests carrying a valid WHMCS CSRF
  * token are accepted. Sensitive ones also need an emailed code.
@@ -180,7 +189,9 @@ function proxmotion_run(array $params, callable $command, bool $customer = false
  */
 function proxmotion_runClientPost(array $params, callable $command, string $action): string
 {
-    if (!defined('ADMINAREA') && !defined('APICALL')) {
+    $staff = proxmotion_isStaff(defined('ADMINAREA'), defined('APICALL'));
+
+    if (!$staff) {
         $method = isset($_SERVER['REQUEST_METHOD']) ? strtoupper((string) $_SERVER['REQUEST_METHOD']) : 'GET';
 
         if ($method !== 'POST') {
@@ -192,7 +203,7 @@ function proxmotion_runClientPost(array $params, callable $command, string $acti
         }
     }
 
-    return defined('ADMINAREA') || defined('APICALL')
+    return $staff
         ? proxmotion_run($params, $command)
         : proxmotion_runVerified($params, $command, $action, proxmotion_postedFields($_POST));
 }
@@ -435,7 +446,7 @@ function proxmotion_ChangePassword(array $params): string
     };
 
     // Administrators, WHMCS's API and its cron; WHMCS checked the CSRF token of the customer's form.
-    if (defined('ADMINAREA') || defined('APICALL') || PHP_SAPI === 'cli' && !defined('CLIENTAREA')) {
+    if (proxmotion_isStaff(defined('ADMINAREA'), defined('APICALL') || (PHP_SAPI === 'cli' && !defined('CLIENTAREA')))) {
         return proxmotion_run($params, $command);
     }
 

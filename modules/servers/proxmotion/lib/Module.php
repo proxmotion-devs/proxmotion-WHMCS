@@ -2,6 +2,8 @@
 
 namespace Proxmotion\Whmcs;
 
+use Exception;
+
 /**
  * Everything the WHMCS module does for one service. proxmotion.php only
  * forwards WHMCS's calls here. Business logic stays in Proxmotion: this
@@ -160,7 +162,20 @@ class Module
             throw new ApiException('Down for maintenance.', 503, [], ['error' => 'maintenance', 'maintenance' => $server['maintenance']]);
         }
 
-        return $this->stepUp->authorize($operation, ['server' => (string) $server['id']] + $parameters, $repeatable);
+        try {
+            return $this->stepUp->authorize($operation, ['server' => (string) $server['id']] + $parameters, $repeatable);
+        } catch (VerificationRequired $e) {
+            throw $e;
+        } catch (ApiException $e) {
+            throw $e;
+        } catch (Exception $e) {
+            // Its message may hold the SQL with the values of the challenge.
+            if (function_exists('logModuleCall')) {
+                logModuleCall('proxmotion', 'verification', $operation, 'The challenge could not be stored or read (' . get_class($e) . ').');
+            }
+
+            throw new ApiException($this->lang->get('verify_unavailable'));
+        }
     }
 
     public function client(): ApiClient
