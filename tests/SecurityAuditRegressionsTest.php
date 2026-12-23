@@ -428,6 +428,35 @@ class SecurityAuditRegressionsTest extends ModuleTestCase
         $this->assertFalse(proxmotion_isPanelUrl("https://panel.example.com/a\nb", $base));
     }
 
+    public function test_a_download_may_have_an_address_of_its_own()
+    {
+        $base = 'https://panel.example.com';
+        $path = '/0199a000-0000-7000-8000-000000000001/0199a000-0000-7000-8000-00000000000b';
+        $signed = $path . '?expires=1&nonce=n&signature=s';
+
+        foreach (['https://panel.example.com', 'https://mirror.example.com', 'https://mirror.example.com:8443'] as $address) {
+            $this->assertTrue(proxmotion_isDownloadUrl($address . $signed, $base), $address);
+            // The console keeps to the panel.
+            $this->assertSame($address === $base, proxmotion_isPanelUrl($address . $signed, $base), $address);
+        }
+
+        $this->assertTrue(proxmotion_isDownloadUrl('http://mirror.example.com' . $signed, 'http://panel.example.com'));
+        $this->assertTrue(proxmotion_isDownloadUrl('https://panel.example.com/backup-download?nonce=n&signature=s', $base), 'Panels before 1.0.9.');
+
+        foreach ([
+            'http://mirror.example.com' . $signed,
+            'https://user:pass@mirror.example.com' . $signed,
+            'https://evil.example\\@mirror.example.com' . $signed,
+            'https://mirror.example.com' . $path,
+            'https://mirror.example.com/login?signature=s',
+            'https://mirror.example.com/x' . $signed,
+            "https://mirror.example.com" . $signed . "\nX: y",
+            'javascript:alert(1)',
+        ] as $url) {
+            $this->assertFalse(proxmotion_isDownloadUrl($url, $base), $url);
+        }
+    }
+
     public function test_a_refused_link_is_explained_in_the_module_log_without_the_link()
     {
         proxmotion_logRefusedUrl('console', 'https://panel.example.com:8443/console/abc?signature=secret', 'https://internal.example.com');

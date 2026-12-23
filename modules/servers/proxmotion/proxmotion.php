@@ -730,7 +730,7 @@ function proxmotion_Console(array $params): string
 {
     return proxmotion_openPanelLink($params, 'Console', 'console_unavailable', function (Module $module) {
         return $module->consoleUrl();
-    });
+    }, 'proxmotion_isPanelUrl');
 }
 
 /**
@@ -742,7 +742,7 @@ function proxmotion_DownloadBackup(array $params): string
 {
     return proxmotion_openPanelLink($params, 'DownloadBackup', 'backup_export_unavailable', function (Module $module) {
         return $module->backupDownloadUrl($_POST);
-    });
+    }, 'proxmotion_isDownloadUrl');
 }
 
 /**
@@ -752,8 +752,9 @@ function proxmotion_DownloadBackup(array $params): string
  * @param string $action the custom action, as for proxmotion_runClientPost()
  * @param string $unavailable the text without a usable link
  * @param callable(Module): string $link
+ * @param callable(string, string): bool $allowed whether the link may be opened, given the panel's address
  */
-function proxmotion_openPanelLink(array $params, string $action, string $unavailable, callable $link): string
+function proxmotion_openPanelLink(array $params, string $action, string $unavailable, callable $link, callable $allowed): string
 {
     $url = '';
     $error = proxmotion_runClientPost($params, function (Module $module) use (&$url, $link) {
@@ -766,7 +767,7 @@ function proxmotion_openPanelLink(array $params, string $action, string $unavail
         return $error;
     }
 
-    if ($url === '' || !proxmotion_isPanelUrl($url, Module::baseUrl($params))) {
+    if ($url === '' || !$allowed($url, Module::baseUrl($params))) {
         if ($url !== '') {
             proxmotion_logRefusedUrl('panel link', $url, Module::baseUrl($params));
         }
@@ -814,6 +815,28 @@ function proxmotion_isPanelUrl(string $url, string $baseUrl): bool
 
     // http → https on the default ports is the same panel.
     return $targetPort === $panelPort || ($panelScheme !== $targetScheme && !isset($target['port']) && !isset($panel['port']));
+}
+
+/**
+ * Whether $url downloads a backup: on the panel, or on the address of its own
+ * that administrators may give downloads (Proxmotion docs/adr/0086). The other
+ * host is taken from the panel's answer, so only a download's signed path counts
+ * there, and an HTTPS panel never leads to HTTP.
+ */
+function proxmotion_isDownloadUrl(string $url, string $baseUrl): bool
+{
+    $target = parse_url($url);
+
+    // The address's own host and port in place of the panel's: every other rule stays.
+    if (is_array($target) && isset($target['host'], $target['path'], $target['query']) && strpos($target['query'], 'signature=') !== false
+        && preg_match('#\A/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z#', $target['path']) === 1) {
+        $scheme = stripos($baseUrl, 'https://') === 0 ? 'https' : 'http';
+        $port = isset($target['port']) ? ':' . $target['port'] : '';
+
+        return proxmotion_isPanelUrl($url, $scheme . '://' . $target['host'] . $port);
+    }
+
+    return proxmotion_isPanelUrl($url, $baseUrl);
 }
 
 /**

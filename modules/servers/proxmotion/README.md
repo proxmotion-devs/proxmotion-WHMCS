@@ -302,7 +302,8 @@ and does nothing when another one would be deleted by then.
 
 *Download* sends the browser to a link of Proxmotion that works once within 60 seconds
 (custom action `DownloadBackup`; the API token needs `servers:secrets`, as for the console).
-The archive comes straight from the panel, so customers must reach its address. With export
+The archive comes straight from the panel, so customers must reach its address, or the
+*Address for downloads* set in Proxmotion (*Panel settings → Backups*, docs/adr/0086). With export
 targets set up in Proxmotion, *Copy* copies a backup to one of them; the section shows the
 progress and offers the finished copy for download until it expires. Copies are read for the
 10 newest backups, one request each. Links are masked in the module log. Not tried in a real
@@ -320,7 +321,7 @@ All of this is set in Proxmotion; WHMCS needs nothing but the token with `server
   *Backup reader* of that storage, as Proxmotion's
   [guide on backup exports](https://github.com/proxmotion-devs/proxmotion/blob/main/docs/guides/backup-exports.md)
   describes. Until then the backups show without *Download*. Backups on a Proxmox Backup
-  Server can be restored, but neither downloaded nor copied.
+  Server can be downloaded once their reader is set up, but not copied.
 - **Copying:** the reader as above, then add a *Backup target*, enable it for customers and
   select it in the package. Without one, *Copy* is not offered.
 
