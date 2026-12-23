@@ -51,6 +51,35 @@
         </div>
     {/if}
 
+    {if $pmx.verification}
+        {* The action again, with the emailed code (docs/adr/0075). *}
+        <div class="panel panel-default card" id="pmx-verification"><div class="panel-body card-body">
+            <h4>{$pmx.lang.verify_title|escape}</h4>
+            <p>{$pmx.verification.message|escape}</p>
+            <form method="post" action="{$pmxAction}{$pmx.verification.action|escape:'url'}" autocomplete="off">
+                <input type="hidden" name="token" value="{$token}">
+                {foreach from=$pmx.verification.fields key=name item=value}
+                    <input type="hidden" name="{$name|escape}" value="{$value|escape}">
+                {/foreach}
+                {if $pmx.verification.password}
+                    <div class="form-group">
+                        <label for="pmx-new-password">{$pmx.lang.verify_password|escape}</label>
+                        <input type="password" id="pmx-new-password" name="new_password" class="form-control" required autocomplete="new-password">
+                    </div>
+                {/if}
+                {if $pmx.verification.challenge}
+                    <input type="hidden" name="pmx_challenge" value="{$pmx.verification.challenge|escape}">
+                    <div class="form-group">
+                        <label for="pmx-code">{$pmx.lang.verify_code|escape}</label>
+                        <input type="text" id="pmx-code" name="pmx_code" class="form-control" inputmode="numeric" maxlength="12"{if !$pmx.verification.password} required{/if} autofocus autocomplete="one-time-code">
+                    </div>
+                    <button type="submit"{$pmxPaused} class="btn btn-primary">{$pmx.lang.verify_submit|escape}</button>
+                {/if}
+                <button type="submit"{$pmxPaused} name="pmx_resend" value="1"{if !$pmx.verification.password} formnovalidate{/if} class="btn btn-default">{$pmx.lang.verify_resend|escape}</button>
+            </form>
+        </div></div>
+    {/if}
+
     {if $pmx.error}
         <div class="alert alert-warning">{$pmx.error|escape}</div>
     {elseif $pmx.server}
