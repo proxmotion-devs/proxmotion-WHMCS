@@ -140,10 +140,14 @@ function proxmotion_options(array $items)
  */
 function proxmotion_run(array $params, callable $command, bool $customer = false): string
 {
+    $module = null;
+
     try {
-        return $command(Module::fromParams($params));
+        $module = Module::fromParams($params);
+
+        return $command($module);
     } catch (ApiException $e) {
-        return $customer ? Module::fromParams($params)->customerMessage($e) : $e->describe();
+        return $customer && $module !== null ? $module->customerMessage($e) : $e->describe();
     } catch (Exception $e) {
         logModuleCall('proxmotion', 'error', '', $e->getMessage(), '', []);
 
