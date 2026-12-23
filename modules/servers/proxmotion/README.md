@@ -24,20 +24,48 @@ service. A password reset in the client area stores the new password there as we
 
 ## Installation
 
-1. Copy the `proxmotion` folder (this folder) to `modules/servers/` of your WHMCS.
+You need Proxmotion 1.0.8 or newer for everything described here (sections an older one does
+not know stay hidden), a panel address with a valid TLS certificate that both your WHMCS
+server and your customers can open, and PHP's curl extension on the WHMCS server.
+
+1. Download this repository (*Code → Download ZIP* on GitHub, or `git clone`) and copy its
+   folder `modules/servers/proxmotion` into `modules/servers/` of your WHMCS, so that
+   `<your WHMCS>/modules/servers/proxmotion/proxmotion.php` exists. Nothing else of the
+   repository belongs on the WHMCS server.
 2. In Proxmotion: *Admin → Billing systems* → add a billing system (e.g. "WHMCS"),
    then **Create token** with all scopes. Optionally limit it to your WHMCS server's
    IP address. Copy the token: it is shown once.
+
+   | Scope | Without it |
+   |---|---|
+   | `catalog:read` | The product settings list no packages, locations and OS templates |
+   | `servers:read` | Nothing works |
+   | `servers:write` | No orders, suspensions or customer actions |
+   | `servers:secrets` | No console, no backup downloads, and generated root passwords do not reach WHMCS |
+   | `apps:secrets` | Installed apps show without their passwords and files |
+
 3. In WHMCS: *System Settings → Servers → Add New Server*:
    - **Module:** Proxmotion
    - **Hostname:** your panel's hostname, e.g. `panel.example.com`. It must be the
      address customers open, the one in Proxmotion's `APP_URL` (with its port, if any):
      the module sends customers only to that address
-   - **Password:** the API token (`pmx_…`)
+   - **Password:** the API token (`pmx_…`); the username can stay empty
    - **Secure:** checked (the panel must have a valid TLS certificate)
    - **Test Connection** must succeed.
-4. Put the server into a server group and use that group in your products.
-5. Optionally, [receive webhooks](#webhooks).
+4. Put the server into a server group, create a product with that group and choose the
+   [module settings](#products). Press **Save Changes** on the product's *Module Settings*
+   tab: WHMCS then also loads the module's `hooks.php`.
+5. [Receive webhooks](#webhooks). Optional, but without them WHMCS learns of a finished or
+   failed installation only when it asks.
+6. Make sure WHMCS sends email and knows verified addresses: customers confirm actions such
+   as a reinstall or a backup download with a code by email and cannot run them without it
+   (see [Confirmation by email](#confirmation-by-email)).
+7. To let customers take, download and copy backups, set them up in Proxmotion
+   (see [Setting up backups](#setting-up-backups)).
+
+**Updating:** replace the whole `modules/servers/proxmotion` folder with the new one (keep
+language files you added), then press **Save Changes** once on the *Module Settings* tab of
+one product so that WHMCS loads `hooks.php` again. The settings and the token stay.
 
 ## Products
 
@@ -280,6 +308,22 @@ progress and offers the finished copy for download until it expires. Copies are 
 10 newest backups, one request each. Links are masked in the module log. Not tried in a real
 WHMCS yet.
 
+#### Setting up backups
+
+All of this is set in Proxmotion; WHMCS needs nothing but the token with `servers:secrets`.
+
+- **Taking and restoring:** mark a storage *Use for backups* on the cluster's page and give
+  the package backup slots (or order them with the `backups` option).
+  A server gets its slots when it is ordered or changed: after raising a package's slots,
+  run **Change Package** once on the admin page of each service that already has a server.
+- **Downloading:** the panel must be able to read the archives. Set up and **Test** the
+  *Backup reader* of that storage, as Proxmotion's
+  [guide on backup exports](https://github.com/proxmotion-devs/proxmotion/blob/main/docs/guides/backup-exports.md)
+  describes. Until then the backups show without *Download*. Backups on a Proxmox Backup
+  Server can be restored, but neither downloaded nor copied.
+- **Copying:** the reader as above, then add a *Backup target*, enable it for customers and
+  select it in the package. Without one, *Copy* is not offered.
+
 ### SSH keys
 
 Active servers list the **SSH keys** Proxmotion manages for root (Administrator on Windows)
@@ -363,8 +407,10 @@ answers `503` and Proxmotion sends the event again later.
   endpoint's current signing secret (it changes when it is replaced in Proxmotion).
   With `400` and "too old": the clocks of WHMCS and Proxmotion differ.
 - The console or a backup download could not be opened: the module log has a
-  `panel link` entry with the address of the link when it differs from the WHMCS server's hostname, port or
-  *Secure* setting. Set them to the address in Proxmotion's `APP_URL`.
+  `panel link` entry with the address of the link when it differs from the WHMCS server's
+  hostname, port or *Secure* setting. Set them to the address in Proxmotion's `APP_URL`.
+- No code arrives by email: send WHMCS's own test email first, then check that the client's
+  address is verified (*Enable Email Verification*). The activity log says what was asked for.
 - 404 for a server: each billing system only sees its own servers; the service
   must have been created through this billing system's token (or assigned to the
   billing system in Proxmotion).
