@@ -428,6 +428,48 @@ class SecurityAuditRegressionsTest extends ModuleTestCase
         $this->assertFalse(proxmotion_isPanelUrl("https://panel.example.com/a\nb", $base));
     }
 
+    public function test_a_refused_link_is_explained_in_the_module_log_without_the_link()
+    {
+        proxmotion_logRefusedUrl('console', 'https://panel.example.com:8443/console/abc?signature=secret', 'https://internal.example.com');
+
+        $logged = (string) json_encode($GLOBALS['whmcs_calls']['logModuleCall'], JSON_UNESCAPED_SLASHES);
+        $this->assertStringContainsString('https://panel.example.com:8443,', $logged);
+        $this->assertStringContainsString('https://internal.example.com', $logged);
+        $this->assertStringNotContainsString('signature', $logged);
+    }
+
+    public function test_the_api_used_within_a_customers_request_is_still_the_customer()
+    {
+        $this->assertTrue(proxmotion_isStaff(true, false));
+        $this->assertTrue(proxmotion_isStaff(false, true));
+        $this->assertFalse(proxmotion_isStaff(false, false));
+
+        $_SESSION['uid'] = 7;
+
+        try {
+            $this->assertFalse(proxmotion_isStaff(false, true));
+            $this->assertTrue(proxmotion_isStaff(true, true));
+        } finally {
+            unset($_SESSION['uid']);
+        }
+    }
+
+    public function test_a_password_reset_is_given_time_to_finish()
+    {
+        $this->serviceHas($this->server());
+        $this->api->on('POST /servers/' . self::SERVER_ID . '/password', 202, $this->task('reset_password'));
+
+        for ($poll = 0; $poll < 5; $poll++) {
+            $this->api->on('GET /tasks/task-uuid', 200, $this->task('reset_password', 'running'));
+        }
+
+        $this->api->on('GET /tasks/task-uuid', 200, $this->task('reset_password', 'succeeded'));
+        $this->api->on('GET /servers/' . self::SERVER_ID . '/password', 200, ['data' => ['root_password' => 'random-from-proxmotion']]);
+
+        $this->assertSame('success', $this->module()->resetPassword());
+        $this->assertSame('random-from-proxmotion', $this->localApiCalls()[0]['values']['servicepassword']);
+    }
+
     public function test_a_bare_ipv6_server_address_gets_brackets()
     {
         $this->assertSame('https://[2001:db8::10]', Module::baseUrl($this->params(['serverhostname' => '2001:db8::10'])));
