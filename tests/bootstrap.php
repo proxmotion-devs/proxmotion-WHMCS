@@ -9,7 +9,7 @@ if (!defined('WHMCS')) {
     define('WHMCS', true);
 }
 
-$GLOBALS['whmcs_calls'] = ['logModuleCall' => [], 'localAPI' => []];
+$GLOBALS['whmcs_calls'] = ['logModuleCall' => [], 'localAPI' => [], 'logActivity' => []];
 
 if (!function_exists('logModuleCall')) {
     /**
@@ -44,6 +44,13 @@ if (!function_exists('localAPI')) {
         $GLOBALS['whmcs_calls']['localAPI'][] = ['command' => $command, 'values' => $values];
 
         return ['result' => 'success'];
+    }
+}
+
+if (!function_exists('logActivity')) {
+    function logActivity($message, $userId = 0)
+    {
+        $GLOBALS['whmcs_calls']['logActivity'][] = ['message' => $message, 'userid' => $userId];
     }
 }
 

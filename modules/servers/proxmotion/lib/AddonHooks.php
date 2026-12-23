@@ -61,17 +61,19 @@ class AddonHooks
             return;
         }
 
-        $params = $this->store->moduleParams($serviceId);
-
-        if ($params === null) {
-            return;
-        }
-
         try {
+            $params = $this->store->moduleParams($serviceId);
+
+            if ($params === null) {
+                return;
+            }
+
             $module = call_user_func($this->modules, $params);
+            $module->setServiceStore($this->store);
+            $serviceAddonId = isset($vars['id']) ? (int) $vars['id'] : 0;
             $app = $grant
-                ? $module->grantAddon($addonId, isset($vars['id']) ? (int) $vars['id'] : 0)
-                : $module->revokeAddon($addonId);
+                ? $module->grantAddon($addonId, $serviceAddonId)
+                : $module->revokeAddon($addonId, $serviceAddonId);
         } catch (ApiException $e) {
             $this->store->log(sprintf('Proxmotion: could not %s the paid app of addon #%d for service #%d: %s', $grant ? 'grant' : 'revoke', $addonId, $serviceId, $e->describe()), $userId);
 

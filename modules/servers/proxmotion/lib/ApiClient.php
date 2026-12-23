@@ -12,6 +12,9 @@ class ApiClient
     /** GET /servers answers 50 servers per page: this is 50,000 servers. */
     const MAX_PAGES = 1000;
 
+    /** Keys whose values never reach the module log. */
+    const SECRET_KEYS = ['root_password', 'inputs', 'app_inputs', 'value', 'content_base64'];
+
     /** @var string e.g. https://panel.example.com/api/v1 */
     private $baseUrl;
 
@@ -29,7 +32,7 @@ class ApiClient
         $this->baseUrl = rtrim($baseUrl, '/');
         $this->token = $token;
         $this->transport = $transport;
-        $this->secrets = [$token];
+        $this->secrets = $token !== '' ? [$token] : [];
     }
 
     /**
@@ -79,23 +82,24 @@ class ApiClient
     }
 
     /**
-     * Every server of the billing system, page by page (at most MAX_PAGES pages).
+     * Every server of the billing system, yielded page by page (at most MAX_PAGES pages).
      *
-     * @return list<array<string, mixed>>
+     * @return \Generator<int, array<string, mixed>>
      */
-    public function allServers(): array
+    public function allServers(): \Generator
     {
-        $servers = [];
         $page = 1;
 
         do {
             $response = $this->request('GET', '/servers?' . http_build_query(['page' => $page]));
-            $servers = array_merge($servers, $this->listOf($response));
+
+            foreach ($this->listOf($response) as $server) {
+                yield $server;
+            }
+
             $last = isset($response['meta']['last_page']) ? (int) $response['meta']['last_page'] : $page;
             $page++;
         } while ($page <= $last && $page <= self::MAX_PAGES);
-
-        return $servers;
     }
 
     /**
@@ -168,9 +172,9 @@ class ApiClient
     /**
      * @return array<string, mixed> the queued task
      */
-    public function power(string $id, string $action): array
+    public function power(string $id, string $action, ?string $idempotencyKey = null): array
     {
-        return $this->dataOf($this->request('POST', '/servers/' . rawurlencode($id) . '/power', ['action' => $action]));
+        return $this->dataOf($this->request('POST', '/servers/' . rawurlencode($id) . '/power', ['action' => $action], $idempotencyKey));
     }
 
     /**
@@ -189,7 +193,7 @@ class ApiClient
      * @param string|null $app an app installed on the new system (docs/adr/0016 §5), with its defaults
      * @return array<string, mixed> the queued task
      */
-    public function reinstall(string $id, string $osTemplate, ?array $sshKeys, ?string $app = null): array
+    public function reinstall(string $id, string $osTemplate, ?array $sshKeys, ?string $app = null, ?string $idempotencyKey = null): array
     {
         $body = ['os_template' => $osTemplate];
 
@@ -201,20 +205,20 @@ class ApiClient
             $body['app'] = $app;
         }
 
-        return $this->dataOf($this->request('POST', '/servers/' . rawurlencode($id) . '/reinstall', $body));
+        return $this->dataOf($this->request('POST', '/servers/' . rawurlencode($id) . '/reinstall', $body, $idempotencyKey));
     }
 
     /**
      * @param string|null $password the new password, or null for a random one
      * @return array<string, mixed> the queued task
      */
-    public function resetPassword(string $id, ?string $password): array
+    public function resetPassword(string $id, ?string $password, ?string $idempotencyKey = null): array
     {
         if ($password !== null) {
             $this->addSecret($password);
         }
 
-        return $this->dataOf($this->request('POST', '/servers/' . rawurlencode($id) . '/password', $password === null ? [] : ['root_password' => $password]));
+        return $this->dataOf($this->request('POST', '/servers/' . rawurlencode($id) . '/password', $password === null ? [] : ['root_password' => $password], $idempotencyKey));
     }
 
     /**
@@ -254,9 +258,9 @@ class ApiClient
     /**
      * @return array<string, mixed>
      */
-    public function setRdns(string $id, string $address, ?string $hostname): array
+    public function setRdns(string $id, string $address, ?string $hostname, ?string $idempotencyKey = null): array
     {
-        return $this->dataOf($this->request('POST', '/servers/' . rawurlencode($id) . '/rdns', ['address' => $address, 'hostname' => $hostname]));
+        return $this->dataOf($this->request('POST', '/servers/' . rawurlencode($id) . '/rdns', ['address' => $address, 'hostname' => $hostname], $idempotencyKey));
     }
 
     /**
@@ -295,18 +299,18 @@ class ApiClient
      *
      * @return array<string, mixed> the entitlement
      */
-    public function grantEntitlement(string $id, string $app, ?string $reference): array
+    public function grantEntitlement(string $id, string $app, ?string $reference, ?string $idempotencyKey = null): array
     {
-        return $this->dataOf($this->request('POST', '/servers/' . rawurlencode($id) . '/app-entitlements', ['app' => $app, 'reference' => $reference]));
+        return $this->dataOf($this->request('POST', '/servers/' . rawurlencode($id) . '/app-entitlements', ['app' => $app, 'reference' => $reference], $idempotencyKey));
     }
 
     /**
      * Revoke the right to install a paid app; false when the server had none.
      */
-    public function revokeEntitlement(string $id, string $app): bool
+    public function revokeEntitlement(string $id, string $app, ?string $idempotencyKey = null): bool
     {
         try {
-            $this->request('DELETE', '/servers/' . rawurlencode($id) . '/app-entitlements/' . rawurlencode($app));
+            $this->request('DELETE', '/servers/' . rawurlencode($id) . '/app-entitlements/' . rawurlencode($app), null, $idempotencyKey);
         } catch (ApiException $e) {
             if ($e->status() === 404) {
                 return false;
@@ -425,9 +429,6 @@ class ApiClient
         return $this->dataOf($this->request('GET', '/servers/' . rawurlencode($id) . '/apps/' . rawurlencode($installation) . '/runs/' . rawurlencode($run)));
     }
 
-    /**
-     * A signed console link for the customer's browser (valid for 60 seconds, once).
-     */
     /**
      * The server's firewall: default_policy, rules, app_rules (docs/adr/0035).
      *
@@ -589,6 +590,58 @@ class ApiClient
     }
 
     /**
+     * Fetch several independent GET paths concurrently when the transport supports batching.
+     *
+     * @param array<string, string> $paths key => relative API path
+     * @return array<string, array<string, mixed>|ApiException>
+     */
+    public function getMany(array $paths): array
+    {
+        if ($paths === []) {
+            return [];
+        }
+
+        $headers = [
+            'Authorization' => 'Bearer ' . $this->token,
+            'Accept' => 'application/json',
+        ];
+        $requests = [];
+
+        foreach ($paths as $key => $path) {
+            $requests[$key] = [
+                'method' => 'GET',
+                'url' => $this->baseUrl . $path,
+                'headers' => $headers,
+                'body' => null,
+            ];
+        }
+
+        if ($this->transport instanceof BatchTransport) {
+            $responses = $this->transport->sendMany($requests);
+        } else {
+            $responses = [];
+
+            foreach ($requests as $key => $request) {
+                $responses[$key] = $this->transport->send($request['method'], $request['url'], $request['headers'], $request['body']);
+            }
+        }
+
+        $results = [];
+
+        foreach ($paths as $key => $path) {
+            $response = isset($responses[$key]) ? $responses[$key] : ['status' => 0, 'body' => 'Missing transport response'];
+
+            try {
+                $results[$key] = $this->parseResponse('GET', $path, null, $response);
+            } catch (ApiException $e) {
+                $results[$key] = $e;
+            }
+        }
+
+        return $results;
+    }
+
+    /**
      * @param array<string, mixed>|null $body
      * @return array<string, mixed> the decoded JSON answer
      */
@@ -616,7 +669,17 @@ class ApiClient
             $response = $this->transport->send($method, $this->baseUrl . $path, $headers, $json);
         }
 
+        return $this->parseResponse($method, $path, $json, $response);
+    }
+
+    /**
+     * @param array{status: int, body: string} $response
+     * @return array<string, mixed>
+     */
+    private function parseResponse(string $method, string $path, ?string $json, array $response): array
+    {
         $decoded = json_decode($response['body'], true);
+        $jsonError = trim($response['body']) !== '' && json_last_error() !== JSON_ERROR_NONE;
         $decoded = is_array($decoded) ? $decoded : [];
 
         $this->log($method . ' ' . $path, $json, $response);
@@ -625,11 +688,16 @@ class ApiClient
             throw new ApiException('Could not connect to Proxmotion: ' . ($response['body'] !== '' ? $response['body'] : 'no answer'));
         }
 
-        if ($response['status'] >= 400) {
+        // Redirects are not followed: an http:// address answered by an HTTPS redirect did nothing.
+        if ($response['status'] < 200 || $response['status'] >= 300) {
             $message = isset($decoded['message']) && is_string($decoded['message']) ? $decoded['message'] : 'Proxmotion answered with HTTP ' . $response['status'] . '.';
             $errors = isset($decoded['errors']) && is_array($decoded['errors']) ? $decoded['errors'] : [];
 
             throw new ApiException($message, $response['status'], $errors);
+        }
+
+        if ($jsonError) {
+            throw new ApiException('Proxmotion answered with an invalid JSON response.', $response['status']);
         }
 
         return $decoded;
@@ -662,35 +730,51 @@ class ApiClient
             return;
         }
 
-        logModuleCall('proxmotion', $action, self::maskPasswords((string) $request), self::maskPasswords($response['body']), 'HTTP ' . $response['status'], $this->secrets);
+        // The signed console link opens a console once: as good as a password until used.
+        $keys = preg_match('#/console$#', $action) === 1 ? array_merge(self::SECRET_KEYS, ['url']) : self::SECRET_KEYS;
+
+        logModuleCall('proxmotion', $action, self::maskPasswords((string) $request, $keys), self::maskPasswords($response['body'], $keys), 'HTTP ' . $response['status'], $this->secrets);
     }
 
     /**
      * Root passwords in JSON bodies (sent or received) never reach the module log.
+     *
+     * @param list<string> $keys
      */
-    private static function maskPasswords(string $json): string
+    private static function maskPasswords(string $json, array $keys = self::SECRET_KEYS): string
     {
         $decoded = json_decode($json, true);
 
         // App inputs (may hold passwords) and outputs (VPN profiles, generated passwords) too.
         if (is_array($decoded)) {
-            return (string) json_encode(self::maskSecrets($decoded), JSON_UNESCAPED_SLASHES);
+            return (string) json_encode(self::maskSecrets($decoded, $keys), JSON_UNESCAPED_SLASHES);
         }
 
-        return (string) preg_replace('/("root_password"\s*:\s*)"(?:[^"\\\\]|\\\\.)*"/', '$1"***"', $json);
+        // Not JSON (cut off, or an error page): nothing from the first secret key on is
+        // logged, since a value cannot be told apart reliably from what follows it.
+        $names = implode('|', array_map(function ($key) {
+            return preg_quote($key, '/');
+        }, $keys));
+
+        if (preg_match('/"(?:' . $names . ')"\s*:/', $json, $match, PREG_OFFSET_CAPTURE) === 1) {
+            return substr($json, 0, $match[0][1] + strlen($match[0][0])) . '"***" (rest of the answer not logged)';
+        }
+
+        return $json;
     }
 
     /**
      * @param array<mixed> $data
+     * @param list<string> $keys
      * @return array<mixed>
      */
-    private static function maskSecrets(array $data): array
+    private static function maskSecrets(array $data, array $keys = self::SECRET_KEYS): array
     {
         foreach ($data as $key => $value) {
-            if (in_array($key, ['root_password', 'inputs', 'app_inputs', 'value', 'content_base64'], true) && $value !== null) {
+            if (in_array($key, $keys, true) && $value !== null) {
                 $data[$key] = '***';
             } elseif (is_array($value)) {
-                $data[$key] = self::maskSecrets($value);
+                $data[$key] = self::maskSecrets($value, $keys);
             }
         }
 

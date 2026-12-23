@@ -1,6 +1,45 @@
 {* Proxmotion: server overview in the WHMCS client area. Texts: lang/<language>.php ({$pmx.lang}). *}
 {assign var="pmxAction" value="clientarea.php?action=productdetails&id={$serviceid}&modop=custom&a="}
 
+{function name="pmx_app_inputs" inputs=[] prefix="pmx"}
+    {foreach from=$inputs item=input}
+        <div class="form-group">
+            {if $input.type == 'boolean'}
+                <input type="hidden" name="inputs[{$input.key|escape}]" value="0">
+                <label><input type="checkbox" name="inputs[{$input.key|escape}]" value="1"{if $input.default == '1'} checked{/if}> {$input.label|escape}</label>
+            {else}
+                <label for="{$prefix|escape}-{$input.key|escape}">{$input.label|escape}</label>
+                {if $input.type == 'enum'}
+                    <select id="{$prefix|escape}-{$input.key|escape}" name="inputs[{$input.key|escape}]" class="form-control">
+                        {foreach from=$input.options item=option}
+                            <option value="{$option|escape}"{if $option === $input.default} selected{/if}>{$option|escape}</option>
+                        {/foreach}
+                    </select>
+                {else}
+                    <input id="{$prefix|escape}-{$input.key|escape}" name="inputs[{$input.key|escape}]" class="form-control" value="{$input.default|escape}" autocomplete="off"
+                        type="{if $input.type == 'password'}password{elseif $input.type == 'integer' || $input.type == 'port'}number{elseif $input.type == 'email'}email{elseif $input.type == 'url'}url{else}text{/if}"
+                        {if $input.min !== null} min="{$input.min|escape}"{/if}{if $input.max !== null} max="{$input.max|escape}"{/if}{if $input.required} required{/if}>
+                {/if}
+            {/if}
+        </div>
+    {/foreach}
+{/function}
+
+{function name="pmx_app_outputs" outputs=[] installationId="" runId="" wrapDiv=false}
+    {foreach from=$outputs item=output}
+        {if $wrapDiv}<div>{/if}
+        <span class="text-muted">{$output.label|escape}:</span>
+        {if $output.file}
+            <a href="{$pmxAction}DownloadAppFile&amp;installation={$installationId|escape:'url'}{if $runId !== ''}&amp;run={$runId|escape:'url'}{/if}&amp;output={$output.key|escape:'url'}">{$pmx.lang.app_download|escape} ({$output.filename|escape})</a>
+        {elseif $output.url}
+            <a href="{$output.value|escape}" target="_blank" rel="noopener noreferrer">{$output.value|escape}</a>
+        {else}
+            <code>{$output.value|escape}</code>
+        {/if}
+        {if $wrapDiv}</div>{/if}
+    {/foreach}
+{/function}
+
 <div class="proxmotion">
     {if $pmx.error}
         <div class="alert alert-warning">{$pmx.error|escape}</div>
@@ -149,16 +188,34 @@
             <div class="btn-toolbar" role="toolbar">
                 <div class="btn-group" role="group">
                     {if $server.power != 'running'}
-                        <a href="{$pmxAction}Start" class="btn btn-success">{$pmx.lang.start|escape}</a>
+                        <form method="post" action="{$pmxAction}Start" style="display: inline;">
+                            <input type="hidden" name="token" value="{$token}">
+                            <button type="submit" class="btn btn-success">{$pmx.lang.start|escape}</button>
+                        </form>
                     {else}
-                        <a href="{$pmxAction}Reboot" class="btn btn-default">{$pmx.lang.reboot|escape}</a>
-                        <a href="{$pmxAction}Shutdown" class="btn btn-default">{$pmx.lang.shutdown|escape}</a>
-                        <a href="{$pmxAction}Stop" class="btn btn-danger" onclick="return confirm('{$pmx.lang.stop_confirm|escape:'javascript'}');">{$pmx.lang.stop|escape}</a>
+                        <form method="post" action="{$pmxAction}Reboot" style="display: inline;">
+                            <input type="hidden" name="token" value="{$token}">
+                            <button type="submit" class="btn btn-default">{$pmx.lang.reboot|escape}</button>
+                        </form>
+                        <form method="post" action="{$pmxAction}Shutdown" style="display: inline;">
+                            <input type="hidden" name="token" value="{$token}">
+                            <button type="submit" class="btn btn-default">{$pmx.lang.shutdown|escape}</button>
+                        </form>
+                        <form method="post" action="{$pmxAction}Stop" style="display: inline;" onsubmit="return confirm('{$pmx.lang.stop_confirm|escape:'javascript'|escape}');">
+                            <input type="hidden" name="token" value="{$token}">
+                            <button type="submit" class="btn btn-danger">{$pmx.lang.stop|escape}</button>
+                        </form>
                     {/if}
                 </div>
                 <div class="btn-group" role="group">
-                    <a href="{$pmxAction}Console" class="btn btn-primary" target="_blank" rel="noopener">{$pmx.lang.console|escape}</a>
-                    <a href="{$pmxAction}ResetPassword" class="btn btn-default" onclick="return confirm('{$pmx.lang.reset_password_confirm|escape:'javascript'}');">{$pmx.lang.reset_password|escape}</a>
+                    <form method="post" action="{$pmxAction}Console" target="_blank" rel="noopener" style="display: inline;">
+                        <input type="hidden" name="token" value="{$token}">
+                        <button type="submit" class="btn btn-primary">{$pmx.lang.console|escape}</button>
+                    </form>
+                    <form method="post" action="{$pmxAction}ResetPassword" style="display: inline;" onsubmit="return confirm('{$pmx.lang.reset_password_confirm|escape:'javascript'|escape}');">
+                        <input type="hidden" name="token" value="{$token}">
+                        <button type="submit" class="btn btn-default">{$pmx.lang.reset_password|escape}</button>
+                    </form>
                 </div>
             </div>
 
@@ -174,9 +231,10 @@
                     {/if}
                 </h4>
                 <p class="text-muted">{$pmx.lang.firewall_intro|escape}</p>
-                <form method="post" action="{$pmxAction}Firewall" class="form-inline" style="margin-bottom: 10px;"{if !$firewall.blocks} onsubmit="return confirm('{$pmx.lang.firewall_block_confirm|escape:'javascript'}');"{/if}>
+                <form method="post" action="{$pmxAction}Firewall" class="form-inline" style="margin-bottom: 10px;"{if !$firewall.blocks} onsubmit="return confirm('{$pmx.lang.firewall_block_confirm|escape:'javascript'|escape}');"{/if}>
                     <input type="hidden" name="token" value="{$token}">
                     <input type="hidden" name="op" value="policy">
+                    <input type="hidden" name="state_hash" value="{$firewall.hash|escape}">
                     <input type="hidden" name="default_policy" value="{if $firewall.blocks}accept{else}drop{/if}">
                     <button type="submit" class="btn btn-{if $firewall.blocks}default{else}primary{/if} btn-sm">{if $firewall.blocks}{$pmx.lang.firewall_allow_rest|escape}{else}{$pmx.lang.firewall_block_rest|escape}{/if}</button>
                 </form>
@@ -206,6 +264,7 @@
                                             <input type="hidden" name="token" value="{$token}">
                                             <input type="hidden" name="op" value="up">
                                             <input type="hidden" name="index" value="{$rule.index|escape}">
+                                            <input type="hidden" name="state_hash" value="{$firewall.hash|escape}">
                                             <button type="submit" class="btn btn-default btn-xs">{$pmx.lang.firewall_up|escape}</button>
                                         </form>
                                     {/if}
@@ -214,13 +273,15 @@
                                             <input type="hidden" name="token" value="{$token}">
                                             <input type="hidden" name="op" value="down">
                                             <input type="hidden" name="index" value="{$rule.index|escape}">
+                                            <input type="hidden" name="state_hash" value="{$firewall.hash|escape}">
                                             <button type="submit" class="btn btn-default btn-xs">{$pmx.lang.firewall_down|escape}</button>
                                         </form>
                                     {/if}
-                                    <form method="post" action="{$pmxAction}Firewall" style="display: inline;" onsubmit="return confirm('{$pmx.lang.firewall_delete_confirm|escape:'javascript'}');">
+                                    <form method="post" action="{$pmxAction}Firewall" style="display: inline;" onsubmit="return confirm('{$pmx.lang.firewall_delete_confirm|escape:'javascript'|escape}');">
                                         <input type="hidden" name="token" value="{$token}">
                                         <input type="hidden" name="op" value="delete">
                                         <input type="hidden" name="index" value="{$rule.index|escape}">
+                                        <input type="hidden" name="state_hash" value="{$firewall.hash|escape}">
                                         <button type="submit" class="btn btn-danger btn-xs">{$pmx.lang.firewall_delete|escape}</button>
                                     </form>
                                 </td>
@@ -234,6 +295,7 @@
                 <form method="post" action="{$pmxAction}Firewall" class="form-inline" style="margin-bottom: 10px;">
                     <input type="hidden" name="token" value="{$token}">
                     <input type="hidden" name="op" value="add">
+                    <input type="hidden" name="state_hash" value="{$firewall.hash|escape}">
                     <select name="rule_action" class="form-control input-sm" aria-label="{$pmx.lang.firewall_action|escape}">
                         <option value="accept">{$pmx.lang.firewall_allow|escape}</option>
                         <option value="drop">{$pmx.lang.firewall_block|escape}</option>
@@ -251,9 +313,10 @@
                 </form>
 
                 {if $firewall.rulesets}
-                    <form method="post" action="{$pmxAction}Firewall" class="form-inline" style="margin-bottom: 10px;" onsubmit="return confirm('{$pmx.lang.firewall_ruleset_confirm|escape:'javascript'}');">
+                    <form method="post" action="{$pmxAction}Firewall" class="form-inline" style="margin-bottom: 10px;" onsubmit="return confirm('{$pmx.lang.firewall_ruleset_confirm|escape:'javascript'|escape}');">
                         <input type="hidden" name="token" value="{$token}">
                         <input type="hidden" name="op" value="ruleset">
+                        <input type="hidden" name="state_hash" value="{$firewall.hash|escape}">
                         <label for="pmx-ruleset">{$pmx.lang.firewall_ruleset|escape}</label>
                         <select id="pmx-ruleset" name="ruleset" class="form-control input-sm">
                             {foreach from=$firewall.rulesets item=ruleset}
@@ -293,13 +356,13 @@
                                 <td>{$snapshot.label|escape}</td>
                                 <td class="text-muted">{$snapshot.time|escape}</td>
                                 <td class="text-right">
-                                    <form method="post" action="{$pmxAction}Snapshots" style="display: inline;" onsubmit="return confirm('{$pmx.lang.snapshot_rollback_confirm|escape:'javascript'}');">
+                                    <form method="post" action="{$pmxAction}Snapshots" style="display: inline;" onsubmit="return confirm('{$pmx.lang.snapshot_rollback_confirm|escape:'javascript'|escape}');">
                                         <input type="hidden" name="token" value="{$token}">
                                         <input type="hidden" name="op" value="rollback">
                                         <input type="hidden" name="snapshot" value="{$snapshot.id|escape}">
                                         <button type="submit" class="btn btn-warning btn-xs">{$pmx.lang.snapshot_rollback|escape}</button>
                                     </form>
-                                    <form method="post" action="{$pmxAction}Snapshots" style="display: inline;" onsubmit="return confirm('{$pmx.lang.snapshot_delete_confirm|escape:'javascript'}');">
+                                    <form method="post" action="{$pmxAction}Snapshots" style="display: inline;" onsubmit="return confirm('{$pmx.lang.snapshot_delete_confirm|escape:'javascript'|escape}');">
                                         <input type="hidden" name="token" value="{$token}">
                                         <input type="hidden" name="op" value="delete">
                                         <input type="hidden" name="snapshot" value="{$snapshot.id|escape}">
@@ -308,7 +371,7 @@
                                 </td>
                             </tr>
                         {foreachelse}
-                            <tr><td class="text-muted">{$pmx.lang.snapshots_none|escape}</td></tr>
+                            <tr><td colspan="3" class="text-muted">{$pmx.lang.snapshots_none|escape}</td></tr>
                         {/foreach}
                     </tbody>
                 </table>
@@ -346,14 +409,14 @@
                                 <td class="text-muted">{$backup.system|escape}</td>
                                 <td class="text-right">
                                     {if $backup.restorable}
-                                        <form method="post" action="{$pmxAction}Backups" style="display: inline;" onsubmit="return confirm('{$pmx.lang.backup_restore_confirm|escape:'javascript'}');">
+                                        <form method="post" action="{$pmxAction}Backups" style="display: inline;" onsubmit="return confirm('{$pmx.lang.backup_restore_confirm|escape:'javascript'|escape}');">
                                             <input type="hidden" name="token" value="{$token}">
                                             <input type="hidden" name="op" value="restore">
                                             <input type="hidden" name="backup" value="{$backup.id|escape}">
                                             <button type="submit" class="btn btn-warning btn-xs">{$pmx.lang.backup_restore|escape}</button>
                                         </form>
                                     {/if}
-                                    <form method="post" action="{$pmxAction}Backups" style="display: inline;" onsubmit="return confirm('{$pmx.lang.backup_delete_confirm|escape:'javascript'}');">
+                                    <form method="post" action="{$pmxAction}Backups" style="display: inline;" onsubmit="return confirm('{$pmx.lang.backup_delete_confirm|escape:'javascript'|escape}');">
                                         <input type="hidden" name="token" value="{$token}">
                                         <input type="hidden" name="op" value="delete">
                                         <input type="hidden" name="backup" value="{$backup.id|escape}">
@@ -362,7 +425,7 @@
                                 </td>
                             </tr>
                         {foreachelse}
-                            <tr><td class="text-muted">{$pmx.lang.backups_none|escape}</td></tr>
+                            <tr><td colspan="5" class="text-muted">{$pmx.lang.backups_none|escape}</td></tr>
                         {/foreach}
                     </tbody>
                 </table>
@@ -387,16 +450,17 @@
                                 <td>{if $sshKey.comment}{$sshKey.comment|escape}{else}<span class="text-muted">{$pmx.lang.ssh_key_no_comment|escape}</span>{/if}</td>
                                 <td><code>{$sshKey.type|escape}</code> <code>{$sshKey.fingerprint|escape}</code></td>
                                 <td class="text-right">
-                                    <form method="post" action="{$pmxAction}SshKeys" style="display: inline;" onsubmit="return confirm('{$pmx.lang.ssh_key_delete_confirm|escape:'javascript'}');">
+                                    <form method="post" action="{$pmxAction}SshKeys" style="display: inline;" onsubmit="return confirm('{$pmx.lang.ssh_key_delete_confirm|escape:'javascript'|escape}');">
                                         <input type="hidden" name="token" value="{$token}">
                                         <input type="hidden" name="op" value="delete">
+                                        <input type="hidden" name="state_hash" value="{$pmx.sshKeys.hash|escape}">
                                         <input type="hidden" name="fingerprint" value="{$sshKey.fingerprint|escape}">
                                         <button type="submit" class="btn btn-danger btn-xs">{$pmx.lang.ssh_key_delete|escape}</button>
                                     </form>
                                 </td>
                             </tr>
                         {foreachelse}
-                            <tr><td class="text-muted">{$pmx.lang.ssh_keys_none|escape}</td></tr>
+                            <tr><td colspan="3" class="text-muted">{$pmx.lang.ssh_keys_none|escape}</td></tr>
                         {/foreach}
                     </tbody>
                 </table>
@@ -404,6 +468,7 @@
                     <form method="post" action="{$pmxAction}SshKeys" style="margin-bottom: 10px;">
                         <input type="hidden" name="token" value="{$token}">
                         <input type="hidden" name="op" value="add">
+                        <input type="hidden" name="state_hash" value="{$pmx.sshKeys.hash|escape}">
                         <div class="form-group">
                             <label for="pmx-ssh-key">{$pmx.lang.ssh_key_add_label|escape}</label>
                             <textarea id="pmx-ssh-key" name="public_key" class="form-control" rows="3" required placeholder="ssh-ed25519 AAAA... user@host" style="font-family: monospace;"></textarea>
@@ -432,8 +497,8 @@
                         </select>
                     </div>
                     <div class="form-group">
-                        <label for="pmx-ssh-key">{$pmx.lang.reinstall_ssh_key|escape}</label>
-                        <textarea id="pmx-ssh-key" name="ssh_key" rows="2" class="form-control" placeholder="ssh-ed25519 AAAA…"></textarea>
+                        <label for="pmx-reinstall-ssh-key">{$pmx.lang.reinstall_ssh_key|escape}</label>
+                        <textarea id="pmx-reinstall-ssh-key" name="ssh_key" rows="2" class="form-control" placeholder="ssh-ed25519 AAAA…"></textarea>
                     </div>
                     {if $pmx.reinstallApps}
                         <div class="form-group">
@@ -472,18 +537,7 @@
                                     {if $installation.error}<div class="text-danger small">{$installation.error|escape}</div>{/if}
                                 </td>
                                 <td>
-                                    {foreach from=$installation.outputs item=output}
-                                        <div>
-                                            <span class="text-muted">{$output.label|escape}:</span>
-                                            {if $output.file}
-                                                <a href="{$pmxAction}DownloadAppFile&amp;installation={$installation.id|escape:'url'}&amp;output={$output.key|escape:'url'}">{$pmx.lang.app_download|escape} ({$output.filename|escape})</a>
-                                            {elseif $output.url}
-                                                <a href="{$output.value|escape}" target="_blank" rel="noopener noreferrer">{$output.value|escape}</a>
-                                            {else}
-                                                <code>{$output.value|escape}</code>
-                                            {/if}
-                                        </div>
-                                    {/foreach}
+                                    {pmx_app_outputs outputs=$installation.outputs installationId=$installation.id wrapDiv=true}
                                     {if $installation.canCancel}
                                         <form method="post" action="{$pmxAction}CancelApp" class="form-inline" onsubmit="return confirm('{$pmx.lang.app_cancel_confirm|escape:'javascript'|escape}');">
                                             <input type="hidden" name="token" value="{$token}">
@@ -505,27 +559,7 @@
                                                 <input type="hidden" name="installation" value="{$installation.id|escape}">
                                                 <input type="hidden" name="app_action" value="{$appAction.key|escape}">
                                                 <strong>{$appAction.label|escape}</strong>
-                                                {foreach from=$appAction.inputs item=input}
-                                                    <div class="form-group">
-                                                        {if $input.type == 'boolean'}
-                                                            <input type="hidden" name="inputs[{$input.key|escape}]" value="0">
-                                                            <label><input type="checkbox" name="inputs[{$input.key|escape}]" value="1"{if $input.default == '1'} checked{/if}> {$input.label|escape}</label>
-                                                        {else}
-                                                            <label for="pmx-action-{$installation.id|escape}-{$appAction.key|escape}-{$input.key|escape}">{$input.label|escape}</label>
-                                                            {if $input.type == 'enum'}
-                                                                <select id="pmx-action-{$installation.id|escape}-{$appAction.key|escape}-{$input.key|escape}" name="inputs[{$input.key|escape}]" class="form-control">
-                                                                    {foreach from=$input.options item=option}
-                                                                        <option value="{$option|escape}"{if $option == $input.default} selected{/if}>{$option|escape}</option>
-                                                                    {/foreach}
-                                                                </select>
-                                                            {else}
-                                                                <input id="pmx-action-{$installation.id|escape}-{$appAction.key|escape}-{$input.key|escape}" name="inputs[{$input.key|escape}]" class="form-control" value="{$input.default|escape}" autocomplete="off"
-                                                                    type="{if $input.type == 'password'}password{elseif $input.type == 'integer' || $input.type == 'port'}number{elseif $input.type == 'email'}email{elseif $input.type == 'url'}url{else}text{/if}"
-                                                                    {if $input.min !== null} min="{$input.min|escape}"{/if}{if $input.max !== null} max="{$input.max|escape}"{/if}{if $input.required} required{/if}>
-                                                            {/if}
-                                                        {/if}
-                                                    </div>
-                                                {/foreach}
+                                                {pmx_app_inputs inputs=$appAction.inputs prefix="pmx-action-{$installation.id}-{$appAction.key}"}
                                                 <button type="submit" class="btn btn-default btn-sm">{$pmx.lang.app_run_submit|escape}</button>
                                             </form>
                                         {/foreach}
@@ -533,27 +567,7 @@
                                             <form method="post" action="{$pmxAction}UpgradeApp" class="well well-sm" style="margin-top: 8px" onsubmit="return confirm('{$pmx.lang.app_upgrade_confirm|escape:'javascript'|escape}');">
                                                 <input type="hidden" name="token" value="{$token}">
                                                 <input type="hidden" name="installation" value="{$installation.id|escape}">
-                                                {foreach from=$installation.upgrade.inputs item=input}
-                                                    <div class="form-group">
-                                                        {if $input.type == 'boolean'}
-                                                            <input type="hidden" name="inputs[{$input.key|escape}]" value="0">
-                                                            <label><input type="checkbox" name="inputs[{$input.key|escape}]" value="1"{if $input.default == '1'} checked{/if}> {$input.label|escape}</label>
-                                                        {else}
-                                                            <label for="pmx-upgrade-{$installation.id|escape}-{$input.key|escape}">{$input.label|escape}</label>
-                                                            {if $input.type == 'enum'}
-                                                                <select id="pmx-upgrade-{$installation.id|escape}-{$input.key|escape}" name="inputs[{$input.key|escape}]" class="form-control">
-                                                                    {foreach from=$input.options item=option}
-                                                                        <option value="{$option|escape}"{if $option == $input.default} selected{/if}>{$option|escape}</option>
-                                                                    {/foreach}
-                                                                </select>
-                                                            {else}
-                                                                <input id="pmx-upgrade-{$installation.id|escape}-{$input.key|escape}" name="inputs[{$input.key|escape}]" class="form-control" value="{$input.default|escape}" autocomplete="off"
-                                                                    type="{if $input.type == 'password'}password{elseif $input.type == 'integer' || $input.type == 'port'}number{elseif $input.type == 'email'}email{elseif $input.type == 'url'}url{else}text{/if}"
-                                                                    {if $input.min !== null} min="{$input.min|escape}"{/if}{if $input.max !== null} max="{$input.max|escape}"{/if}{if $input.required} required{/if}>
-                                                            {/if}
-                                                        {/if}
-                                                    </div>
-                                                {/foreach}
+                                                {pmx_app_inputs inputs=$installation.upgrade.inputs prefix="pmx-upgrade-{$installation.id}"}
                                                 <button type="submit" class="btn btn-primary btn-sm">{$installation.upgrade.label|escape}</button>
                                             </form>
                                         {/if}
@@ -583,16 +597,7 @@
                                                             <button type="submit" class="btn btn-link btn-xs">{$pmx.lang.app_cancel|escape}</button>
                                                         </form>
                                                     {/if}
-                                                    {foreach from=$run.outputs item=output}
-                                                        <span class="text-muted">{$output.label|escape}:</span>
-                                                        {if $output.file}
-                                                            <a href="{$pmxAction}DownloadAppFile&amp;installation={$installation.id|escape:'url'}&amp;run={$run.id|escape:'url'}&amp;output={$output.key|escape:'url'}">{$pmx.lang.app_download|escape} ({$output.filename|escape})</a>
-                                                        {elseif $output.url}
-                                                            <a href="{$output.value|escape}" target="_blank" rel="noopener noreferrer">{$output.value|escape}</a>
-                                                        {else}
-                                                            <code>{$output.value|escape}</code>
-                                                        {/if}
-                                                    {/foreach}
+                                                    {pmx_app_outputs outputs=$run.outputs installationId=$installation.id runId=$run.id}
                                                 </div>
                                             {/foreach}
                                         </div>
@@ -624,27 +629,7 @@
                         <input type="hidden" name="token" value="{$token}">
                         <input type="hidden" name="app" value="{$app.id|escape}">
                         <p><strong>{$app.name|escape}</strong> <span class="text-muted">{$app.description|escape}</span></p>
-                        {foreach from=$app.inputs item=input}
-                            <div class="form-group">
-                                {if $input.type == 'boolean'}
-                                    <input type="hidden" name="inputs[{$input.key|escape}]" value="0">
-                                    <label><input type="checkbox" name="inputs[{$input.key|escape}]" value="1"{if $input.default == '1'} checked{/if}> {$input.label|escape}</label>
-                                {else}
-                                    <label for="pmx-app-{$app.id|escape}-{$input.key|escape}">{$input.label|escape}</label>
-                                    {if $input.type == 'enum'}
-                                        <select id="pmx-app-{$app.id|escape}-{$input.key|escape}" name="inputs[{$input.key|escape}]" class="form-control">
-                                            {foreach from=$input.options item=option}
-                                                <option value="{$option|escape}"{if $option == $input.default} selected{/if}>{$option|escape}</option>
-                                            {/foreach}
-                                        </select>
-                                    {else}
-                                        <input id="pmx-app-{$app.id|escape}-{$input.key|escape}" name="inputs[{$input.key|escape}]" class="form-control" value="{$input.default|escape}" autocomplete="off"
-                                            type="{if $input.type == 'password'}password{elseif $input.type == 'integer' || $input.type == 'port'}number{elseif $input.type == 'email'}email{elseif $input.type == 'url'}url{else}text{/if}"
-                                            {if $input.min !== null} min="{$input.min|escape}"{/if}{if $input.max !== null} max="{$input.max|escape}"{/if}{if $input.required} required{/if}>
-                                    {/if}
-                                {/if}
-                            </div>
-                        {/foreach}
+                        {pmx_app_inputs inputs=$app.inputs prefix="pmx-app-{$app.id}"}
                         <button type="submit" class="btn btn-primary btn-sm">{$pmx.lang.app_install_submit|escape}</button>
                     </form>
                     {/if}

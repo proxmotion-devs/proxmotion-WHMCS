@@ -534,4 +534,57 @@ class ClientAreaTest extends ModuleTestCase
         $this->assertSame(['Package', 'Location', 'OS template', 'Network model', 'Restart after upgrades', 'Paid app addons'], array_keys(proxmotion_ConfigOptions()));
         $this->assertTrue(is_file(__DIR__ . '/../modules/servers/proxmotion/templates/overview.tpl'));
     }
+
+    public function test_state_changing_toolbar_actions_use_post_forms_with_csrf_tokens()
+    {
+        $template = (string) file_get_contents(__DIR__ . '/../modules/servers/proxmotion/templates/overview.tpl');
+
+        foreach (['Start', 'Reboot', 'Shutdown', 'Stop', 'ResetPassword', 'Console'] as $action) {
+            $this->assertStringNotContainsString('href="{$pmxAction}' . $action . '"', $template);
+            $this->assertStringContainsString('<form method="post" action="{$pmxAction}' . $action . '"', $template);
+        }
+    }
+
+    public function test_non_http_app_output_urls_are_not_rendered_as_links()
+    {
+        $this->serviceHas($this->server());
+        $this->api->on('GET /servers/' . self::SERVER_ID, 200, ['data' => $this->server()]);
+        $this->api->on('GET /os-templates?server=' . self::SERVER_ID, 200, ['data' => []]);
+        $this->api->on('GET /apps?server=' . self::SERVER_ID, 200, ['data' => []]);
+        $this->api->on('GET /servers/' . self::SERVER_ID . '/apps', 200, ['data' => [[
+            'id' => 'inst-1',
+            'app' => ['id' => 'panel', 'name' => 'Panel', 'version' => '1.0'],
+            'status' => 'installed',
+            'progress' => 100,
+            'outputs' => [
+                ['key' => 'safe', 'type' => 'url', 'label' => ['en' => 'Safe'], 'value' => 'https://panel.example.com:8443'],
+                ['key' => 'xss', 'type' => 'url', 'label' => ['en' => 'XSS'], 'value' => 'javascript:alert(1)'],
+            ],
+        ]]]);
+        $this->api->on('GET /servers/' . self::SERVER_ID . '/apps/inst-1/runs', 200, ['data' => []]);
+
+        $installations = $this->module()->clientArea()['templateVariables']['pmx']['installations'];
+        $this->assertTrue($installations[0]['outputs'][0]['url']);
+        $this->assertFalse($installations[0]['outputs'][1]['url']);
+        $this->assertSame('javascript:alert(1)', $installations[0]['outputs'][1]['value']);
+    }
+
+    public function test_write_actions_send_idempotency_keys()
+    {
+        $this->serviceHas($this->server());
+        $this->api->on('POST /servers/' . self::SERVER_ID . '/power', 202, $this->task('power'));
+        $this->api->on('POST /servers/' . self::SERVER_ID . '/password', 202, $this->task('reset_password'));
+        $this->api->on('POST /servers/' . self::SERVER_ID . '/reinstall', 202, $this->task('reinstall'));
+        $this->api->on('POST /servers/' . self::SERVER_ID . '/rdns', 200, ['data' => ['ptr' => 'web1.example.com']]);
+
+        $this->module()->power('reboot');
+        $this->module()->changePassword();
+        $this->module()->reinstall(['os_template' => 'os-uuid', 'confirm' => '1']);
+        $this->module()->setRdns(['address' => '203.0.113.10', 'hostname' => 'web1.example.com']);
+
+        $this->assertStringStartsWith('whmcs-42-power-reboot-', $this->api->last('POST /servers/' . self::SERVER_ID . '/power')['headers']['Idempotency-Key']);
+        $this->assertStringStartsWith('whmcs-42-password-', $this->api->last('POST /servers/' . self::SERVER_ID . '/password')['headers']['Idempotency-Key']);
+        $this->assertStringStartsWith('whmcs-42-reinstall-', $this->api->last('POST /servers/' . self::SERVER_ID . '/reinstall')['headers']['Idempotency-Key']);
+        $this->assertStringStartsWith('whmcs-42-rdns-', $this->api->last('POST /servers/' . self::SERVER_ID . '/rdns')['headers']['Idempotency-Key']);
+    }
 }

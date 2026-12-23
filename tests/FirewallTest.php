@@ -5,6 +5,7 @@ namespace Proxmotion\Whmcs\Tests;
 require_once __DIR__ . '/bootstrap.php';
 
 use Proxmotion\Whmcs\ApiException;
+use Proxmotion\Whmcs\ClientAreaPresenter;
 
 /**
  * The firewall in the client area (docs/adr/0035): shown with its rules,
@@ -25,6 +26,16 @@ class FirewallTest extends ModuleTestCase
             ],
             'app_rules' => [['app' => 'wireguard', 'protocol' => 'udp', 'port' => 51820]],
         ];
+    }
+
+    private static function stateHash(): string
+    {
+        $firewall = self::firewall();
+
+        return ClientAreaPresenter::firewallStateHash(
+            ClientAreaPresenter::policyOf($firewall),
+            ClientAreaPresenter::firewallRules($firewall)
+        );
     }
 
     private function hasFirewall(): void
@@ -75,7 +86,7 @@ class FirewallTest extends ModuleTestCase
     {
         $this->hasFirewall();
 
-        $result = $this->module()->firewall(['op' => 'add', 'rule_action' => 'accept', 'protocol' => 'udp', 'port' => ' 53 ', 'source' => '', 'comment' => 'DNS']);
+        $result = $this->module()->firewall(['op' => 'add', 'rule_action' => 'accept', 'protocol' => 'udp', 'port' => ' 53 ', 'source' => '', 'comment' => 'DNS', 'state_hash' => self::stateHash()]);
 
         $this->assertSame('success', $result);
         $body = $this->sentRules();
@@ -89,7 +100,7 @@ class FirewallTest extends ModuleTestCase
     {
         $this->hasFirewall();
 
-        $this->module()->firewall(['op' => 'add', 'rule_action' => 'accept', 'protocol' => 'icmp', 'port' => '22']);
+        $this->module()->firewall(['op' => 'add', 'rule_action' => 'accept', 'protocol' => 'icmp', 'port' => '22', 'state_hash' => self::stateHash()]);
 
         $this->assertNull($this->sentRules()['rules'][2]['port']);
     }
@@ -98,7 +109,7 @@ class FirewallTest extends ModuleTestCase
     {
         $this->hasFirewall();
 
-        $this->module()->firewall(['op' => 'add', 'rule_action' => 'accept', 'protocol' => 'any', 'port' => '53']);
+        $this->module()->firewall(['op' => 'add', 'rule_action' => 'accept', 'protocol' => 'any', 'port' => '53', 'state_hash' => self::stateHash()]);
 
         $this->assertSame(['any', '53'], [$this->sentRules()['rules'][2]['protocol'], $this->sentRules()['rules'][2]['port']]);
     }
@@ -107,10 +118,10 @@ class FirewallTest extends ModuleTestCase
     {
         $this->hasFirewall();
 
-        $this->module()->firewall(['op' => 'down', 'index' => '0']);
+        $this->module()->firewall(['op' => 'down', 'index' => '0', 'state_hash' => self::stateHash()]);
         $this->assertSame(['drop', 'accept'], array_column($this->sentRules()['rules'], 'action'));
 
-        $this->module()->firewall(['op' => 'delete', 'index' => '1']);
+        $this->module()->firewall(['op' => 'delete', 'index' => '1', 'state_hash' => self::stateHash()]);
         $this->assertSame(['accept'], array_column($this->sentRules()['rules'], 'action'));
     }
 
@@ -118,7 +129,7 @@ class FirewallTest extends ModuleTestCase
     {
         $this->hasFirewall();
 
-        $this->module()->firewall(['op' => 'policy', 'default_policy' => 'accept']);
+        $this->module()->firewall(['op' => 'policy', 'default_policy' => 'accept', 'state_hash' => self::stateHash()]);
 
         $this->assertSame('accept', $this->sentRules()['default_policy']);
         $this->assertCount(2, $this->sentRules()['rules']);
@@ -139,7 +150,7 @@ class FirewallTest extends ModuleTestCase
     {
         $this->hasFirewall();
 
-        $this->assertSame('This firewall change is not possible.', $this->module()->firewall(['op' => 'delete', 'index' => '7']));
+        $this->assertSame('This firewall change is not possible.', $this->module()->firewall(['op' => 'delete', 'index' => '7', 'state_hash' => self::stateHash()]));
         $this->assertNotContains('PUT /servers/' . self::SERVER_ID . '/firewall', $this->api->sent());
     }
 
@@ -152,11 +163,21 @@ class FirewallTest extends ModuleTestCase
         $this->api->on('PUT /servers/' . self::SERVER_ID . '/firewall', 422, ['message' => 'Enter a port or a range such as 1000-2000.', 'errors' => ['rules.2.port' => ['Enter a port or a range such as 1000-2000.']]]);
 
         try {
-            $this->module()->firewall(['op' => 'add', 'rule_action' => 'accept', 'protocol' => 'tcp', 'port' => '99999']);
+            $this->module()->firewall(['op' => 'add', 'rule_action' => 'accept', 'protocol' => 'tcp', 'port' => '99999', 'state_hash' => self::stateHash()]);
             $this->fail('The 422 answer is thrown.');
         } catch (ApiException $e) {
             // proxmotion_run() shows describe() to the customer.
             $this->assertStringContainsString('Enter a port or a range such as 1000-2000.', $e->describe());
         }
+    }
+
+    public function test_a_stale_state_hash_refuses_to_overwrite_firewall_changes()
+    {
+        $this->hasFirewall();
+
+        $result = $this->module()->firewall(['op' => 'delete', 'index' => '0', 'state_hash' => str_repeat('0', 64)]);
+
+        $this->assertSame('The firewall rules changed in the meantime. Reload the page and try again.', $result);
+        $this->assertNotContains('PUT /servers/' . self::SERVER_ID . '/firewall', $this->api->sent());
     }
 }
