@@ -10,7 +10,7 @@ namespace Proxmotion\Whmcs;
 class Module
 {
     /** Waits for a password reset to finish before showing the new password. */
-    const RESET_WAIT_SECONDS = 4;
+    const RESET_WAIT_SECONDS = 20;
 
     /** @var array<string, mixed> */
     private $params;

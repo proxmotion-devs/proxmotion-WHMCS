@@ -151,6 +151,31 @@ function proxmotion_run(array $params, callable $command): string
 }
 
 /**
+ * Whether an administrator or WHMCS's API acts. An extension may use the API
+ * within a customer's request: with a client signed in, it is the customer.
+ */
+function proxmotion_isStaff(bool $adminArea, bool $api): bool
+{
+    return $adminArea || ($api && proxmotion_signedInClient() === 0);
+}
+
+/**
+ * The id of the client signed in to the client area, 0 without one.
+ */
+function proxmotion_signedInClient(): int
+{
+    $class = '\\WHMCS\\Authentication\\CurrentUser';
+
+    if (class_exists($class)) {
+        $client = (new $class())->client();
+
+        return is_object($client) && isset($client->id) ? (int) $client->id : 0;
+    }
+
+    return isset($_SESSION['uid']) && is_scalar($_SESSION['uid']) ? (int) $_SESSION['uid'] : 0;
+}
+
+/**
  * Runs a state-changing client area action: outside the admin area and
  * WHMCS's API (ModuleCustom), only POST requests carrying a valid WHMCS CSRF
  * token are accepted.
@@ -160,7 +185,7 @@ function proxmotion_run(array $params, callable $command): string
  */
 function proxmotion_runClientPost(array $params, callable $command): string
 {
-    if (!defined('ADMINAREA') && !defined('APICALL')) {
+    if (!proxmotion_isStaff(defined('ADMINAREA'), defined('APICALL'))) {
         $method = isset($_SERVER['REQUEST_METHOD']) ? strtoupper((string) $_SERVER['REQUEST_METHOD']) : 'GET';
 
         if ($method !== 'POST') {
@@ -515,6 +540,8 @@ function proxmotion_Console(array $params): string
     }
 
     if (!proxmotion_isPanelUrl($url, Module::baseUrl($params))) {
+        proxmotion_logRefusedUrl('console', $url, Module::baseUrl($params));
+
         return Module::fromParams($params)->lang()->get('console_unavailable');
     }
 
@@ -557,6 +584,22 @@ function proxmotion_isPanelUrl(string $url, string $baseUrl): bool
 
     // http → https on the default ports is the same panel.
     return $targetPort === $panelPort || ($panelScheme !== $targetScheme && !isset($target['port']) && !isset($panel['port']));
+}
+
+/**
+ * Says in the module log why a link of the panel was not opened: the usual
+ * cause is a WHMCS server whose hostname is not the panel's APP_URL. Only the
+ * addresses are logged, never the signed link.
+ */
+function proxmotion_logRefusedUrl(string $action, string $url, string $baseUrl): void
+{
+    $parts = parse_url($url);
+    $address = is_array($parts) && isset($parts['scheme'], $parts['host'])
+        ? $parts['scheme'] . '://' . $parts['host'] . (isset($parts['port']) ? ':' . $parts['port'] : '')
+        : 'an unreadable address';
+
+    logModuleCall('proxmotion', $action, '', 'The link was not opened: it points to ' . $address . ', but this WHMCS server is set to ' . $baseUrl
+        . '. Hostname, port and Secure of the WHMCS server must match the address in Proxmotion\'s APP_URL.', '', []);
 }
 
 /**
