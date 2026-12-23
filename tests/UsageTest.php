@@ -111,6 +111,25 @@ class UsageTest extends ModuleTestCase
         $this->assertSame(12, $traffic['percent']);
         $this->assertSame('100 GB', $traffic['quota']);
         $this->assertFalse($traffic['over']);
+        $this->assertNull($traffic['notice']);
+    }
+
+    public function test_the_overview_says_when_the_quota_is_used_up()
+    {
+        $server = $this->trafficServer(101 * self::GB, 100 * self::GB);
+        $this->showsServer($server);
+        $this->assertSame('The monthly traffic is used up.', $this->module()->clientArea()['templateVariables']['pmx']['server']['traffic']['notice']);
+    }
+
+    public function test_the_overview_names_the_lower_speed_over_the_quota()
+    {
+        $server = $this->trafficServer(101 * self::GB, 100 * self::GB);
+        $server['traffic']['throttled_mbps'] = 100;
+        $this->showsServer($server);
+        $this->assertSame(
+            'The monthly traffic is used up. Your server stays online at 100 Mbps, without a traffic limit, until 2026-11-01.',
+            $this->module()->clientArea()['templateVariables']['pmx']['server']['traffic']['notice']
+        );
     }
 
     public function test_the_overview_shows_traffic_without_a_quota_and_in_the_customers_language()

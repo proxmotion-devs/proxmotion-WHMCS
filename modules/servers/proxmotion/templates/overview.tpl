@@ -156,7 +156,7 @@
                                         <div class="progress-bar {if $server.traffic.over}progress-bar-danger{elseif $server.traffic.percent >= 80}progress-bar-warning{else}progress-bar-success{/if}" role="progressbar" aria-valuenow="{$server.traffic.percent}" aria-valuemin="0" aria-valuemax="100" style="width: {$server.traffic.percent}%;"></div>
                                     </div>
                                 {/if}
-                                {if $server.traffic.over}<div class="text-danger">{$pmx.lang.traffic_over|escape}</div>{/if}
+                                {if $server.traffic.notice}<div class="text-danger">{$server.traffic.notice|escape}</div>{/if}
                                 <small class="text-muted">{$server.traffic.details|escape}</small>
                             </td>
                         </tr>
