@@ -150,6 +150,8 @@ class ClientAreaPresenter
         foreach (isset($data['backups']) && is_array($data['backups']) ? $data['backups'] : [] as $backup) {
             if (is_array($backup) && isset($backup['id'])) {
                 $downloadable = isset($backup['downloadable']) && $backup['downloadable'] === true;
+                // Backups on a Proxmox Backup Server are only downloaded. Panels before 1.0.9 do not say.
+                $exportable = isset($backup['exportable']) ? $backup['exportable'] === true : $downloadable;
                 $ofBackup = isset($exports[(string) $backup['id']]) ? $exports[(string) $backup['id']] : [];
                 $items[] = [
                     'id' => (string) $backup['id'],
@@ -163,7 +165,7 @@ class ClientAreaPresenter
                     'reason' => isset($backup['unrestorable_reason']) && is_string($backup['unrestorable_reason']) ? $backup['unrestorable_reason'] : '',
                     'downloadable' => $downloadable,
                     'exports' => $this->presentExports($ofBackup),
-                    'exportTargets' => $downloadable ? self::freeTargets($targets, $ofBackup) : [],
+                    'exportTargets' => $exportable ? self::freeTargets($targets, $ofBackup) : [],
                 ];
             }
         }
