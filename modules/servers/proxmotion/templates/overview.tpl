@@ -413,11 +413,44 @@
                                 <td>
                                     {$backup.label|escape}
                                     {if $backup.reason}<br><small class="text-warning">{$backup.reason|escape}</small>{/if}
+                                    {foreach from=$backup.exports item=export}
+                                        <div class="small">
+                                            <span class="{if $export.failed}text-danger{else}text-muted{/if}">{$export.target|escape}: {$export.status|escape}{if $export.expires} {$export.expires|escape}{/if}</span>
+                                            {if $export.ready}
+                                                <form method="post" action="{$pmxAction}DownloadBackup" style="display: inline;">
+                                                    <input type="hidden" name="token" value="{$token}">
+                                                    <input type="hidden" name="backup" value="{$backup.id|escape}">
+                                                    <input type="hidden" name="export" value="{$export.id|escape}">
+                                                    <button type="submit"{$pmxPaused} class="btn btn-link btn-xs">{$pmx.lang.backup_download|escape}</button>
+                                                </form>
+                                            {/if}
+                                        </div>
+                                    {/foreach}
+                                    {if $backup.exportTargets}
+                                        <form method="post" action="{$pmxAction}Backups" class="form-inline" style="margin-top: 4px;">
+                                            <input type="hidden" name="token" value="{$token}">
+                                            <input type="hidden" name="op" value="export">
+                                            <input type="hidden" name="backup" value="{$backup.id|escape}">
+                                            <select name="target" class="form-control input-sm" aria-label="{$pmx.lang.backup_export_target|escape}">
+                                                {foreach from=$backup.exportTargets item=target}
+                                                    <option value="{$target.id|escape}">{$target.name|escape}</option>
+                                                {/foreach}
+                                            </select>
+                                            <button type="submit"{$pmxPaused} class="btn btn-default btn-xs">{$pmx.lang.backup_export|escape}</button>
+                                        </form>
+                                    {/if}
                                 </td>
                                 <td class="text-muted">{$backup.time|escape}</td>
                                 <td class="text-muted">{$backup.size|escape}</td>
                                 <td class="text-muted">{$backup.system|escape}</td>
                                 <td class="text-right">
+                                    {if $backup.downloadable}
+                                        <form method="post" action="{$pmxAction}DownloadBackup" style="display: inline;">
+                                            <input type="hidden" name="token" value="{$token}">
+                                            <input type="hidden" name="backup" value="{$backup.id|escape}">
+                                            <button type="submit"{$pmxPaused} class="btn btn-default btn-xs">{$pmx.lang.backup_download|escape}</button>
+                                        </form>
+                                    {/if}
                                     {if $backup.restorable}
                                         <form method="post" action="{$pmxAction}Backups" style="display: inline;" onsubmit="return confirm('{$pmx.lang.backup_restore_confirm|escape:'javascript'|escape}');">
                                             <input type="hidden" name="token" value="{$token}">
@@ -440,9 +473,13 @@
                     </tbody>
                 </table>
                 {if $pmx.backups.canTake}
-                    <form method="post" action="{$pmxAction}Backups" class="form-inline" style="margin-bottom: 10px;">
+                    {if $pmx.backups.replaces}
+                        <p class="text-warning">{$pmx.backups.replaces.warning|escape}</p>
+                    {/if}
+                    <form method="post" action="{$pmxAction}Backups" class="form-inline" style="margin-bottom: 10px;"{if $pmx.backups.replaces} onsubmit="return confirm('{$pmx.backups.replaces.confirm|escape:'javascript'|escape}');"{/if}>
                         <input type="hidden" name="token" value="{$token}">
                         <input type="hidden" name="op" value="take">
+                        {if $pmx.backups.replaces}<input type="hidden" name="replaces" value="{$pmx.backups.replaces.id|escape}">{/if}
                         <input type="text" name="label" class="form-control input-sm" maxlength="64" placeholder="{$pmx.lang.snapshot_label|escape}">
                         <button type="submit"{$pmxPaused} class="btn btn-default btn-sm">{$pmx.lang.backup_take|escape}</button>
                     </form>

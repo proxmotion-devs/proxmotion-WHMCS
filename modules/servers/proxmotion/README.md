@@ -219,7 +219,8 @@ server is full or cannot have snapshots. Hidden with a Proxmotion without snapsh
 Active servers whose package (or `backups` option) allows backups list them in a
 **Backups** section (Proxmotion docs/adr/0051 §4): label, time, size and operating system,
 *Restore* and *Delete*, each with a confirmation, and a form to take one with an optional
-label while slots are free (custom action `Backups` with `op` take, restore or delete).
+label while slots are free (custom action `Backups` with `op` take, restore, delete or
+export).
 Backups are full copies on separate storage made by Proxmox; they survive reinstalls, and a
 backup of a large server can take a long time, during which the server takes no other
 action. A restore replaces the whole disk and deletes the snapshots; the operating system
@@ -228,11 +229,24 @@ the server can no longer reach (after Proxmotion's administrators moved it) show
 instead of *Restore*. Proxmotion's message is shown when a server is full or has no backup
 storage. Hidden with a Proxmotion without backups, or when it answers with an error.
 
-When the package (or Proxmotion's administrators) back the server up every day or week
+When the package (or Proxmotion's administrators) back the server up every day, week or month
 (Proxmotion docs/adr/0051 §6), the section says so with the time of the next one, and
 backups taken that way without a label are listed as *Automatic backup*. Once the slots are
 full, each automatic backup replaces the oldest automatic one; backups the customer took are
 never deleted automatically. The schedule is set in Proxmotion, not in WHMCS.
+
+When every slot is taken and the oldest automatic backup can make room, the customer may
+still take one (Proxmotion docs/adr/0074): the section names the backup that will be deleted
+and asks for a confirmation. The module reads the list again before it asks for the backup
+and does nothing when another one would be deleted by then.
+
+*Download* sends the browser to a link of Proxmotion that works once within 60 seconds
+(custom action `DownloadBackup`; the API token needs `servers:secrets`, as for the console).
+The archive comes straight from the panel, so customers must reach its address. With export
+targets set up in Proxmotion, *Copy* copies a backup to one of them; the section shows the
+progress and offers the finished copy for download until it expires. Copies are read for the
+10 newest backups, one request each. Links are masked in the module log. Not tried in a real
+WHMCS yet.
 
 ### SSH keys
 
@@ -316,8 +330,8 @@ answers `503` and Proxmotion sends the event again later.
 - Webhook deliveries fail with `401`: the access hash of the WHMCS server is not the
   endpoint's current signing secret (it changes when it is replaced in Proxmotion).
   With `400` and "too old": the clocks of WHMCS and Proxmotion differ.
-- "The console could not be opened.": the module log has a `console` entry with the
-  address of the link when it differs from the WHMCS server's hostname, port or
+- The console or a backup download could not be opened: the module log has a
+  `panel link` entry with the address of the link when it differs from the WHMCS server's hostname, port or
   *Secure* setting. Set them to the address in Proxmotion's `APP_URL`.
 - 404 for a server: each billing system only sees its own servers; the service
   must have been created through this billing system's token (or assigned to the

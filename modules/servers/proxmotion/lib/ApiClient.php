@@ -561,6 +561,27 @@ class ApiClient
     }
 
     /**
+     * Copy a backup to an export target; returns the export (Proxmotion docs/adr/0074).
+     *
+     * @return array<string, mixed>
+     */
+    public function exportBackup(string $id, string $backup, string $target, string $idempotencyKey): array
+    {
+        return $this->dataOf($this->request('POST', '/servers/' . rawurlencode($id) . '/backups/' . rawurlencode($backup) . '/exports', ['target' => $target], $idempotencyKey));
+    }
+
+    /**
+     * A link that downloads a backup, or its finished export, once within 60 seconds.
+     * Without an Idempotency-Key: Proxmotion does not store answers with links.
+     */
+    public function backupDownloadLink(string $id, string $backup, string $export): string
+    {
+        $data = $this->dataOf($this->request('POST', '/servers/' . rawurlencode($id) . '/backups/' . rawurlencode($backup) . '/download', $export === '' ? null : ['export' => $export]));
+
+        return isset($data['url']) && is_string($data['url']) ? $data['url'] : '';
+    }
+
+    /**
      * The server's usage over a range: day, week, month or year (docs/adr/0050);
      * Proxmotion answers 404 before it has usage history.
      *
@@ -730,8 +751,8 @@ class ApiClient
             return;
         }
 
-        // The signed console link opens a console once: as good as a password until used.
-        $keys = preg_match('#/console$#', $action) === 1 ? array_merge(self::SECRET_KEYS, ['url']) : self::SECRET_KEYS;
+        // The signed console and download links work once: as good as a password until used.
+        $keys = preg_match('#/(console|download)$#', $action) === 1 ? array_merge(self::SECRET_KEYS, ['url']) : self::SECRET_KEYS;
 
         logModuleCall('proxmotion', $action, self::maskPasswords((string) $request, $keys), self::maskPasswords($response['body'], $keys), 'HTTP ' . $response['status'], $this->secrets);
     }
