@@ -237,6 +237,22 @@ class BackupsTest extends ModuleTestCase
         $this->assertSame([$other], $item['exportTargets'], 'Not the target it is being copied to.');
     }
 
+    public function test_a_backup_that_is_only_downloaded_offers_no_copy()
+    {
+        $this->showsBackups([
+            'backups' => [$this->backup(['downloadable' => true, 'exportable' => false])],
+            'export_targets' => [['id' => 'target-a', 'name' => 'Archive']],
+            'slots' => 2,
+            'unavailable_reason' => null,
+        ]);
+        $this->api->on('GET /servers/' . self::SERVER_ID . '/backups/' . self::BACKUP . '/exports', 200, ['data' => []]);
+
+        $item = $this->module()->clientArea()['templateVariables']['pmx']['backups']['items'][0];
+
+        $this->assertTrue($item['downloadable']);
+        $this->assertSame([], $item['exportTargets']);
+    }
+
     public function test_a_backup_is_exported()
     {
         $path = 'POST /servers/' . self::SERVER_ID . '/backups/' . self::BACKUP . '/exports';
