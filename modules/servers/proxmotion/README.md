@@ -115,6 +115,18 @@ to `lang/<WHMCS language name>.php` and translating it.
 The **console** opens in a new tab through a link that is valid for 60 seconds and
 works once; it opens only this server's console.
 
+### Maintenance
+
+While customer maintenance is on in Proxmotion (*Panel settings → General*, its
+docs/adr/0078), the overview shows a notice with the administrators' message (as plain
+text) and the end of the maintenance in WHMCS's time zone, and its buttons are disabled.
+Only cancelling a running app script stays possible, as Proxmotion allows it. The rest of
+the page still shows. Proxmotion refuses customer actions meanwhile, so one started from a
+page opened earlier changes nothing and shows the same notice. Creating, suspending,
+unsuspending, terminating and upgrading services keeps working. While the panel itself is
+down for an upgrade, the notice replaces the server details, and WHMCS's own commands fail
+with Proxmotion's message until it is back. Not tried in a real WHMCS yet.
+
 ### Traffic
 
 Proxmotion counts each server's traffic per month (from the *traffic reset day* of its

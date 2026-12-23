@@ -52,6 +52,24 @@ class ClientAreaPresenter
     }
 
     /**
+     * The maintenance notice (docs/adr/0078): our text with the end, if known, and
+     * the administrators' own message, which is plain text.
+     *
+     * @param array<string, mixed> $maintenance message, until
+     * @return array{notice: string, message: string|null}
+     */
+    public function presentMaintenance(array $maintenance): array
+    {
+        $until = isset($maintenance['until']) && is_string($maintenance['until']) ? self::localTime($maintenance['until']) : '';
+        $message = isset($maintenance['message']) && is_string($maintenance['message']) ? trim($maintenance['message']) : '';
+
+        return [
+            'notice' => $until === '' ? $this->lang->get('maintenance') : $this->lang->get('maintenance_until', ['time' => $until]),
+            'message' => $message === '' ? null : $message,
+        ];
+    }
+
+    /**
      * @param array<string, mixed> $data
      * @return array<string, mixed>
      */
@@ -483,6 +501,16 @@ class ClientAreaPresenter
     public static function panelTime(string $iso): string
     {
         return substr(str_replace('T', ' ', $iso), 0, 16);
+    }
+
+    /**
+     * A UTC time of the API in WHMCS's time zone, with its offset; '' when it is not a time.
+     */
+    public static function localTime(string $iso): string
+    {
+        $time = preg_match('/^\d{4}-\d{2}-\d{2}T/', $iso) === 1 ? strtotime($iso) : false;
+
+        return $time === false ? '' : date('Y-m-d H:i (P)', $time);
     }
 
     public static function dateOf(string $time): string

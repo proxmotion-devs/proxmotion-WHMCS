@@ -45,6 +45,8 @@ return [
     'suspended_usage' => 'Sunucu, uzun süre izin verilenden fazla kaynak kullandığı için askıya alındı. Lütfen destek ekibiyle iletişime geçin.',
     'not_found' => 'Bu hizmetin sunucusu bulunamadı. Lütfen destek ile iletişime geçin.',
     'unavailable' => 'Sunucu bilgileri şu anda gösterilemiyor. Lütfen daha sonra tekrar deneyin.',
+    'maintenance' => 'Bakım nedeniyle sunucunuzdaki işlemler geçici olarak durduruldu. Lütfen daha sonra tekrar deneyin.',
+    'maintenance_until' => 'Bakım nedeniyle sunucunuzdaki işlemler :time tarihine kadar durduruldu.',
     'start' => 'Başlat',
     'shutdown' => 'Kapat',
     'reboot' => 'Yeniden başlat',

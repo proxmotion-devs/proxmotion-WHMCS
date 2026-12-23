@@ -915,6 +915,7 @@ class Module
             'lang' => $this->lang->all(),
             'server' => null,
             'error' => null,
+            'maintenance' => null,
             'usage' => null,
             'osTemplates' => [],
             'apps' => [],
@@ -946,6 +947,10 @@ class Module
 
                 $vars['server'] = $this->presenter->present($server);
 
+                if (isset($server['maintenance']) && is_array($server['maintenance']) && !empty($server['maintenance']['active'])) {
+                    $vars['maintenance'] = $this->presenter->presentMaintenance($server['maintenance']);
+                }
+
                 if ($server['status'] === 'active') {
                     $this->fillActiveClientArea($vars, (string) $server['id'], $range);
                 } elseif ($server['status'] === 'suspended') {
@@ -956,13 +961,32 @@ class Module
                 }
             }
         } catch (ApiException $e) {
-            $vars['error'] = $this->lang->get('unavailable');
+            // The panel itself is down for maintenance: the notice says so instead of an error.
+            $maintenance = $e->maintenance();
+
+            if ($maintenance !== null) {
+                $vars['maintenance'] = $this->presenter->presentMaintenance($maintenance);
+            } else {
+                $vars['error'] = $this->lang->get('unavailable');
+            }
         }
 
         return [
             'tabOverviewReplacementTemplate' => 'templates/overview.tpl',
             'templateVariables' => ['pmx' => $vars],
         ];
+    }
+
+    /**
+     * What a customer reads when an action was refused. Not the administrators'
+     * message: WHMCS's templates may print the result of an action unescaped,
+     * and the overview shows that message anyway.
+     */
+    public function customerMessage(ApiException $e): string
+    {
+        $maintenance = $e->maintenance();
+
+        return $maintenance === null ? $e->describe() : $this->presenter->presentMaintenance($maintenance)['notice'];
     }
 
     /**
@@ -984,6 +1008,13 @@ class Module
             'backups' => '/servers/' . $encodedId . '/backups',
             'usage' => '/servers/' . $encodedId . '/usage?' . http_build_query(['range' => $validRange]),
         ]);
+
+        foreach ($responses as $response) {
+            // Reads only fail this way when the panel went down after the server was read.
+            if ($response instanceof ApiException && $response->maintenance() !== null) {
+                $vars['maintenance'] = $this->presenter->presentMaintenance($response->maintenance());
+            }
+        }
 
         $vars['osTemplates'] = self::listPayload($responses['osTemplates']);
         $vars['apps'] = array_map([$this->presenter, 'presentApp'], self::listPayload($responses['apps']));

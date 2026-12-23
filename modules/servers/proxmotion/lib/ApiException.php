@@ -16,14 +16,19 @@ class ApiException extends RuntimeException
     /** @var array<string, list<string>> validation errors per field */
     private $errors;
 
+    /** @var array<string, mixed> the decoded answer */
+    private $answer;
+
     /**
      * @param array<string, list<string>> $errors
+     * @param array<string, mixed> $answer
      */
-    public function __construct(string $message, int $status = 0, array $errors = [])
+    public function __construct(string $message, int $status = 0, array $errors = [], array $answer = [])
     {
         parent::__construct($message, $status);
         $this->status = $status;
         $this->errors = $errors;
+        $this->answer = $answer;
     }
 
     public function status(): int
@@ -37,6 +42,29 @@ class ApiException extends RuntimeException
     public function errors(): array
     {
         return $this->errors;
+    }
+
+    /**
+     * The stable error code of the answer, e.g. "maintenance"; '' when it has none.
+     */
+    public function error(): string
+    {
+        return isset($this->answer['error']) && is_string($this->answer['error']) ? $this->answer['error'] : '';
+    }
+
+    /**
+     * The message and end of a maintenance (docs/adr/0078), or null when the
+     * refusal has another cause: an unreachable Proxmox is a 503 as well.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function maintenance(): ?array
+    {
+        if ($this->status !== 503 || $this->error() !== 'maintenance') {
+            return null;
+        }
+
+        return isset($this->answer['maintenance']) && is_array($this->answer['maintenance']) ? $this->answer['maintenance'] : [];
     }
 
     /**

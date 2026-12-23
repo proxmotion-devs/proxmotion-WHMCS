@@ -693,7 +693,7 @@ class ApiClient
             $message = isset($decoded['message']) && is_string($decoded['message']) ? $decoded['message'] : 'Proxmotion answered with HTTP ' . $response['status'] . '.';
             $errors = isset($decoded['errors']) && is_array($decoded['errors']) ? $decoded['errors'] : [];
 
-            throw new ApiException($message, $response['status'], $errors);
+            throw new ApiException($message, $response['status'], $errors, $decoded);
         }
 
         if ($jsonError) {
