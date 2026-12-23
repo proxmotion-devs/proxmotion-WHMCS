@@ -52,6 +52,18 @@ namespace Illuminate\Database\Query {
         {
         }
 
+        public function orderBy(string $column, string $direction = 'asc'): self
+        {
+        }
+
+        public function count(): int
+        {
+        }
+
+        public function increment(string $column): int
+        {
+        }
+
         public function delete(): int
         {
         }
@@ -68,6 +80,7 @@ namespace Illuminate\Database\Query {
 namespace Illuminate\Database\Schema {
     class Builder
     {
+        /** @phpstan-impure */
         public function hasTable(string $table): bool
         {
         }
@@ -83,6 +96,10 @@ namespace Illuminate\Database\Schema {
     class Blueprint
     {
         public function string(string $column, int $length = 255): ColumnDefinition
+        {
+        }
+
+        public function integer(string $column): ColumnDefinition
         {
         }
 

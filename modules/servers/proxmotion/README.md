@@ -129,6 +129,38 @@ unsuspending, terminating and upgrading services keeps working. While the panel 
 down for an upgrade, the notice replaces the server details, and WHMCS's own commands fail
 with Proxmotion's message until it is back. Not tried in a real WHMCS yet.
 
+### Confirmation by email
+
+Actions that destroy data or change who can reach the server need a code the customer gets
+by email (Proxmotion docs/adr/0075): reinstall, restart and force stop, root password reset
+and change, restoring, deleting and downloading a backup, rolling back to and deleting a
+snapshot, adding and deleting SSH keys, uninstalling, upgrading and running actions of an
+app, and firewall changes that can close something (blocking the rest, block rules, deleting
+an allow rule, moving an allow rule past a block rule, rule sets). Administrators, WHMCS's
+API and its cron need no code.
+
+- The code has eight digits, is valid for 5 minutes and for exactly the action and values it
+  was asked for, and allows 5 attempts. A new one can be sent after a minute, at most 5 an
+  hour per service, 10 per session and 20 per address.
+- WHMCS sends it with `SendEmail` as a product email to the client. **If WHMCS cannot send
+  email, these actions do not run.** Contacts who receive product emails get a copy: take
+  that right from contacts who must not confirm such actions.
+- The address must be verified in WHMCS. With *Enable Email Verification* off (*General
+  Settings → Security*) WHMCS does not know which addresses are, and the module uses the
+  client's address as it is. Switch it on, and consider locking the email address field
+  (*Locked Client Profile Fields*), so that nobody in a stolen session changes it first.
+- The email is kept out of the client's email history, where a stolen session could read it
+  (`hooks.php`, `EmailPreLog`). If a copy cannot be removed, the action does not run.
+- Codes, passwords and addresses are never stored, only keyed hashes in
+  `mod_proxmotion_challenges`, for at most a day after the next code is asked for. What was
+  requested, refused, verified and dispatched is in the activity log.
+- After WHMCS's own *Change Password* form, the customer enters the new password once more
+  together with the code.
+- WHMCS's two-factor authentication is not used: WHMCS documents no way for a module to ask
+  for a fresh second factor.
+
+This was not tried in a real WHMCS yet.
+
 ### Traffic
 
 Proxmotion counts each server's traffic per month (from the *traffic reset day* of its

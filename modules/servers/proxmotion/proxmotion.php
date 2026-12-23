@@ -8,8 +8,13 @@
  */
 
 use Proxmotion\Whmcs\ApiException;
+use Proxmotion\Whmcs\Lang;
 use Proxmotion\Whmcs\Module;
 use Proxmotion\Whmcs\ServerOrder;
+use Proxmotion\Whmcs\StepUp;
+use Proxmotion\Whmcs\StepUpStore;
+use Proxmotion\Whmcs\VerificationRequired;
+use Proxmotion\Whmcs\WhmcsStepUpStore;
 use Proxmotion\Whmcs\WhmcsUsageStore;
 
 if (!defined('WHMCS')) {
@@ -137,15 +142,24 @@ function proxmotion_options(array $items)
  * @param array<string, mixed> $params
  * @param callable(Module): string $command
  * @param bool $customer whether a customer reads the message
+ * @param StepUp|null $stepUp the customer's verification; null when nobody could be verified
+ * @param bool $verified whether sensitive actions need one
+ * @throws VerificationRequired when a customer has to enter a code first
  */
-function proxmotion_run(array $params, callable $command, bool $customer = false): string
+function proxmotion_run(array $params, callable $command, bool $customer = false, ?StepUp $stepUp = null, bool $verified = false): string
 {
     $module = null;
 
     try {
         $module = Module::fromParams($params);
 
+        if ($verified) {
+            $module->requireVerification($stepUp);
+        }
+
         return $command($module);
+    } catch (VerificationRequired $e) {
+        throw $e;
     } catch (ApiException $e) {
         return $customer && $module !== null ? $module->customerMessage($e) : $e->describe();
     } catch (Exception $e) {
@@ -165,7 +179,120 @@ function proxmotion_isStaff(bool $adminArea, bool $api): bool
 }
 
 /**
- * The id of the client signed in to the client area, 0 without one.
+ * Runs a state-changing client area action: outside the admin area and
+ * WHMCS's API (ModuleCustom), only POST requests carrying a valid WHMCS CSRF
+ * token are accepted. Sensitive ones also need an emailed code.
+ *
+ * @param array<string, mixed> $params
+ * @param callable(Module): string $command
+ * @param string $action the custom action the form with the code is sent to again
+ */
+function proxmotion_runClientPost(array $params, callable $command, string $action): string
+{
+    $staff = proxmotion_isStaff(defined('ADMINAREA'), defined('APICALL'));
+
+    if (!$staff) {
+        $method = isset($_SERVER['REQUEST_METHOD']) ? strtoupper((string) $_SERVER['REQUEST_METHOD']) : 'GET';
+
+        if ($method !== 'POST') {
+            return Module::fromParams($params)->lang()->get('invalid_request');
+        }
+
+        if (function_exists('check_token')) {
+            check_token('WHMCS.default');
+        }
+    }
+
+    return $staff
+        ? proxmotion_run($params, $command)
+        : proxmotion_runVerified($params, $command, $action, proxmotion_postedFields($_POST));
+}
+
+/**
+ * Runs a customer's action. When it needs a code, the overview WHMCS shows
+ * next asks for it and sends the same fields again (docs/adr/0075).
+ *
+ * @param array<string, mixed> $params
+ * @param callable(Module): string $command
+ * @param array<string, string> $fields
+ */
+function proxmotion_runVerified(array $params, callable $command, string $action, array $fields): string
+{
+    $lang = Module::fromParams($params)->lang();
+
+    try {
+        $stepUp = proxmotion_stepUp($params, $lang);
+        $result = proxmotion_run($params, $command, true, $stepUp, true);
+
+        if ($stepUp !== null) {
+            $stepUp->finished($result === 'success');
+        }
+
+        return $result;
+    } catch (VerificationRequired $e) {
+        if (!headers_sent()) {
+            header('Cache-Control: no-store');
+        }
+
+        proxmotion_pendingVerification([
+            'action' => $action,
+            'challenge' => $e->challenge(),
+            'message' => $e->getMessage(),
+            'fields' => $fields,
+            'password' => $action === 'SetPassword',
+        ]);
+
+        return $e->getMessage();
+    } catch (Exception $e) {
+        logModuleCall('proxmotion', 'verification', '', $e->getMessage(), '', []);
+
+        return $lang->get('verify_unavailable');
+    }
+}
+
+/**
+ * The verification of the signed-in customer, or null when WHMCS's session
+ * does not belong to the owner of the service (then no sensitive action runs).
+ *
+ * @param array<string, mixed> $params
+ */
+function proxmotion_stepUp(array $params, Lang $lang): ?StepUp
+{
+    $secret = Module::verificationSecret($params);
+    $client = proxmotion_signedInClient();
+
+    if ($secret === '' || $client <= 0 || !isset($params['userid']) || $client !== (int) $params['userid'] || !isset($_SESSION)) {
+        return null;
+    }
+
+    if (!isset($_SESSION['proxmotion_verification']) || !is_string($_SESSION['proxmotion_verification'])) {
+        $_SESSION['proxmotion_verification'] = bin2hex(random_bytes(16));
+    }
+
+    return new StepUp(proxmotion_stepUpStore(), $lang, $secret, [
+        'client' => $client,
+        'service' => (int) $params['serviceid'],
+        'session' => $_SESSION['proxmotion_verification'],
+        'address' => proxmotion_remoteAddress(),
+    ], $_POST);
+}
+
+/**
+ * The store of the verification; the tests pass their own.
+ */
+function proxmotion_stepUpStore(?StepUpStore $replace = null): StepUpStore
+{
+    static $store = null;
+
+    if ($replace !== null) {
+        $store = $replace;
+    }
+
+    return $store !== null ? $store : new WhmcsStepUpStore();
+}
+
+/**
+ * The client whose account is signed in: WHMCS 8's CurrentUser, else the session.
  */
 function proxmotion_signedInClient(): int
 {
@@ -181,30 +308,77 @@ function proxmotion_signedInClient(): int
 }
 
 /**
- * Runs a state-changing client area action: outside the admin area and
- * WHMCS's API (ModuleCustom), only POST requests carrying a valid WHMCS CSRF
- * token are accepted.
- *
- * @param array<string, mixed> $params
- * @param callable(Module): string $command
+ * The customer's address, behind the proxies WHMCS trusts.
  */
-function proxmotion_runClientPost(array $params, callable $command): string
+function proxmotion_remoteAddress(): string
 {
-    $customer = !proxmotion_isStaff(defined('ADMINAREA'), defined('APICALL'));
+    $current = ['\\WHMCS\\Utility\\Environment\\CurrentRequest', 'getIP'];
+    $address = is_callable($current) ? call_user_func($current) : null;
 
-    if ($customer) {
-        $method = isset($_SERVER['REQUEST_METHOD']) ? strtoupper((string) $_SERVER['REQUEST_METHOD']) : 'GET';
+    if (is_string($address) && $address !== '') {
+        return $address;
+    }
 
-        if ($method !== 'POST') {
-            return Module::fromParams($params)->lang()->get('invalid_request');
+    return isset($_SERVER['REMOTE_ADDR']) ? (string) $_SERVER['REMOTE_ADDR'] : '';
+}
+
+/**
+ * The code form the overview shows in this request; null without one.
+ *
+ * @param array{action: string, challenge: string, message: string, fields: array<string, string>, password: bool}|null $set
+ * @return array{action: string, challenge: string, message: string, fields: array<string, string>, password: bool}|null
+ */
+function proxmotion_pendingVerification(?array $set = null): ?array
+{
+    static $pending = null;
+
+    if ($set !== null) {
+        $pending = $set;
+    }
+
+    return $pending;
+}
+
+/**
+ * The fields of a form to send again, by input name; not the CSRF token, the
+ * code or a password.
+ *
+ * @param array<int|string, mixed> $post
+ * @return array<string, string>
+ */
+function proxmotion_postedFields(array $post): array
+{
+    $fields = [];
+
+    foreach ($post as $name => $value) {
+        if (in_array($name, ['token', 'pmx_challenge', 'pmx_code', 'pmx_resend', 'new_password'], true)) {
+            continue;
         }
 
-        if (function_exists('check_token')) {
-            check_token('WHMCS.default');
+        if (is_array($value)) {
+            foreach ($value as $key => $item) {
+                if (is_scalar($item)) {
+                    $fields[$name . '[' . $key . ']'] = proxmotion_decoded((string) $item);
+                }
+            }
+        } elseif (is_scalar($value)) {
+            $fields[(string) $name] = proxmotion_decoded((string) $value);
         }
     }
 
-    return proxmotion_run($params, $command, $customer);
+    return $fields;
+}
+
+/**
+ * A posted value as the customer typed it: WHMCS encodes HTML characters in
+ * $_POST, and a value sent again would be encoded twice.
+ */
+function proxmotion_decoded(string $value): string
+{
+    $decode = ['\\WHMCS\\Input\\Sanitize', 'decode'];
+    $decoded = is_callable($decode) ? call_user_func($decode, $value) : $value;
+
+    return is_string($decoded) ? $decoded : $value;
 }
 
 /**
@@ -267,9 +441,28 @@ function proxmotion_TerminateAccount(array $params): string
  */
 function proxmotion_ChangePassword(array $params): string
 {
-    return proxmotion_run($params, function (Module $module) {
+    $command = function (Module $module) {
         return $module->changePassword();
-    });
+    };
+
+    // Administrators, WHMCS's API and its cron; WHMCS checked the CSRF token of the customer's form.
+    if (proxmotion_isStaff(defined('ADMINAREA'), defined('APICALL') || (PHP_SAPI === 'cli' && !defined('CLIENTAREA')))) {
+        return proxmotion_run($params, $command);
+    }
+
+    return proxmotion_runVerified($params, $command, 'SetPassword', []);
+}
+
+/**
+ * The customer's password change again, with the code WHMCS's own form cannot carry.
+ *
+ * @param array<string, mixed> $params
+ */
+function proxmotion_SetPassword(array $params): string
+{
+    return proxmotion_runClientPost($params, function (Module $module) {
+        return $module->setPassword(isset($_POST['new_password']) && is_scalar($_POST['new_password']) ? proxmotion_decoded((string) $_POST['new_password']) : '');
+    }, 'SetPassword');
 }
 
 /**
@@ -305,7 +498,7 @@ function proxmotion_AdminCustomButtonArray()
  */
 function proxmotion_ClientAreaAllowedFunctions()
 {
-    return ['Start', 'Shutdown', 'Reboot', 'Stop', 'Console', 'ResetPassword', 'Reinstall', 'SetRdns', 'ChangeHostname', 'InstallApp', 'RetryApp', 'CancelApp', 'UninstallApp', 'UpgradeApp', 'RunAppAction', 'DownloadAppFile', 'Firewall', 'SshKeys', 'Snapshots', 'Backups', 'DownloadBackup'];
+    return ['Start', 'Shutdown', 'Reboot', 'Stop', 'Console', 'ResetPassword', 'Reinstall', 'SetRdns', 'ChangeHostname', 'InstallApp', 'RetryApp', 'CancelApp', 'UninstallApp', 'UpgradeApp', 'RunAppAction', 'DownloadAppFile', 'Firewall', 'SshKeys', 'Snapshots', 'Backups', 'DownloadBackup', 'SetPassword'];
 }
 
 /**
@@ -317,7 +510,7 @@ function proxmotion_Firewall(array $params): string
 {
     return proxmotion_runClientPost($params, function (Module $module) {
         return $module->firewall($_POST);
-    });
+    }, 'Firewall');
 }
 
 /**
@@ -329,7 +522,7 @@ function proxmotion_SshKeys(array $params): string
 {
     return proxmotion_runClientPost($params, function (Module $module) {
         return $module->sshKeys($_POST);
-    });
+    }, 'SshKeys');
 }
 
 /**
@@ -341,7 +534,7 @@ function proxmotion_Snapshots(array $params): string
 {
     return proxmotion_runClientPost($params, function (Module $module) {
         return $module->snapshots($_POST);
-    });
+    }, 'Snapshots');
 }
 
 /**
@@ -353,7 +546,7 @@ function proxmotion_Backups(array $params): string
 {
     return proxmotion_runClientPost($params, function (Module $module) {
         return $module->backups($_POST);
-    });
+    }, 'Backups');
 }
 
 /**
@@ -363,7 +556,7 @@ function proxmotion_UninstallApp(array $params): string
 {
     return proxmotion_runClientPost($params, function (Module $module) {
         return $module->uninstallApp($_POST);
-    });
+    }, 'UninstallApp');
 }
 
 /**
@@ -373,7 +566,7 @@ function proxmotion_UpgradeApp(array $params): string
 {
     return proxmotion_runClientPost($params, function (Module $module) {
         return $module->upgradeApp($_POST);
-    });
+    }, 'UpgradeApp');
 }
 
 /**
@@ -383,7 +576,7 @@ function proxmotion_RunAppAction(array $params): string
 {
     return proxmotion_runClientPost($params, function (Module $module) {
         return $module->runAppAction($_POST);
-    });
+    }, 'RunAppAction');
 }
 
 /**
@@ -393,7 +586,7 @@ function proxmotion_InstallApp(array $params): string
 {
     return proxmotion_runClientPost($params, function (Module $module) {
         return $module->installApp($_POST);
-    });
+    }, 'InstallApp');
 }
 
 /**
@@ -403,7 +596,7 @@ function proxmotion_RetryApp(array $params): string
 {
     return proxmotion_runClientPost($params, function (Module $module) {
         return $module->retryApp($_POST);
-    });
+    }, 'RetryApp');
 }
 
 /**
@@ -413,7 +606,7 @@ function proxmotion_CancelApp(array $params): string
 {
     return proxmotion_runClientPost($params, function (Module $module) {
         return $module->cancelApp($_POST);
-    });
+    }, 'CancelApp');
 }
 
 /**
@@ -455,7 +648,7 @@ function proxmotion_Start(array $params): string
 {
     return proxmotion_runClientPost($params, function (Module $module) {
         return $module->power('start');
-    });
+    }, 'Start');
 }
 
 /**
@@ -465,7 +658,7 @@ function proxmotion_Shutdown(array $params): string
 {
     return proxmotion_runClientPost($params, function (Module $module) {
         return $module->power('shutdown');
-    });
+    }, 'Shutdown');
 }
 
 /**
@@ -475,7 +668,7 @@ function proxmotion_Reboot(array $params): string
 {
     return proxmotion_runClientPost($params, function (Module $module) {
         return $module->power('reboot');
-    });
+    }, 'Reboot');
 }
 
 /**
@@ -485,7 +678,7 @@ function proxmotion_Stop(array $params): string
 {
     return proxmotion_runClientPost($params, function (Module $module) {
         return $module->power('stop');
-    });
+    }, 'Stop');
 }
 
 /**
@@ -495,7 +688,7 @@ function proxmotion_ResetPassword(array $params): string
 {
     return proxmotion_runClientPost($params, function (Module $module) {
         return $module->resetPassword();
-    });
+    }, 'ResetPassword');
 }
 
 /**
@@ -505,7 +698,7 @@ function proxmotion_Reinstall(array $params): string
 {
     return proxmotion_runClientPost($params, function (Module $module) {
         return $module->reinstall($_POST);
-    });
+    }, 'Reinstall');
 }
 
 /**
@@ -515,7 +708,7 @@ function proxmotion_SetRdns(array $params): string
 {
     return proxmotion_runClientPost($params, function (Module $module) {
         return $module->setRdns($_POST);
-    });
+    }, 'SetRdns');
 }
 
 /**
@@ -525,7 +718,7 @@ function proxmotion_ChangeHostname(array $params): string
 {
     return proxmotion_runClientPost($params, function (Module $module) {
         return $module->changeHostname($_POST);
-    });
+    }, 'ChangeHostname');
 }
 
 /**
@@ -535,7 +728,7 @@ function proxmotion_ChangeHostname(array $params): string
  */
 function proxmotion_Console(array $params): string
 {
-    return proxmotion_openPanelLink($params, 'console_unavailable', function (Module $module) {
+    return proxmotion_openPanelLink($params, 'Console', 'console_unavailable', function (Module $module) {
         return $module->consoleUrl();
     });
 }
@@ -547,7 +740,7 @@ function proxmotion_Console(array $params): string
  */
 function proxmotion_DownloadBackup(array $params): string
 {
-    return proxmotion_openPanelLink($params, 'backup_export_unavailable', function (Module $module) {
+    return proxmotion_openPanelLink($params, 'DownloadBackup', 'backup_export_unavailable', function (Module $module) {
         return $module->backupDownloadUrl($_POST);
     });
 }
@@ -556,17 +749,18 @@ function proxmotion_DownloadBackup(array $params): string
  * Sends the customer's browser to a one-time link of the panel, or returns why not.
  *
  * @param array<string, mixed> $params
+ * @param string $action the custom action, as for proxmotion_runClientPost()
  * @param string $unavailable the text without a usable link
  * @param callable(Module): string $link
  */
-function proxmotion_openPanelLink(array $params, string $unavailable, callable $link): string
+function proxmotion_openPanelLink(array $params, string $action, string $unavailable, callable $link): string
 {
     $url = '';
     $error = proxmotion_runClientPost($params, function (Module $module) use (&$url, $link) {
         $url = $link($module);
 
         return 'success';
-    });
+    }, $action);
 
     if ($error !== 'success') {
         return $error;
@@ -660,7 +854,10 @@ function proxmotion_UsageUpdate(array $params): string
 function proxmotion_ClientArea(array $params)
 {
     // The usage range is a link of the overview (docs/adr/0050).
-    return Module::fromParams($params)->clientArea(isset($_GET['pmxrange']) && is_string($_GET['pmxrange']) ? $_GET['pmxrange'] : 'day');
+    $area = Module::fromParams($params)->clientArea(isset($_GET['pmxrange']) && is_string($_GET['pmxrange']) ? $_GET['pmxrange'] : 'day');
+    $area['templateVariables']['pmx']['verification'] = proxmotion_pendingVerification();
+
+    return $area;
 }
 
 /**

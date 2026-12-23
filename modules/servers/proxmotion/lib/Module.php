@@ -2,6 +2,8 @@
 
 namespace Proxmotion\Whmcs;
 
+use Exception;
+
 /**
  * Everything the WHMCS module does for one service. proxmotion.php only
  * forwards WHMCS's calls here. Business logic stays in Proxmotion: this
@@ -35,6 +37,12 @@ class Module
 
     /** @var array<string, mixed>|null|false false: not looked up yet */
     private $server = false;
+
+    /** @var StepUp|null */
+    private $stepUp;
+
+    /** @var bool whether sensitive actions need the customer's verification */
+    private $verified = false;
 
     /**
      * @param array<string, mixed> $params
@@ -105,6 +113,69 @@ class Module
         $accessHash = trim(isset($params['serveraccesshash']) ? (string) $params['serveraccesshash'] : '');
 
         return $password !== '' || WebhookReceiver::isSecret($accessHash) ? $password : $accessHash;
+    }
+
+    /**
+     * Sensitive actions of this module need an emailed code from now on
+     * (Proxmotion docs/adr/0075): for customers, never for administrators or cron.
+     * With null they are refused, as nobody can be verified.
+     */
+    public function requireVerification(?StepUp $stepUp): void
+    {
+        $this->verified = true;
+        $this->stepUp = $stepUp;
+    }
+
+    /**
+     * A secret of this WHMCS server for StepUp; '' without an API token.
+     *
+     * @param array<string, mixed> $params
+     */
+    public static function verificationSecret(array $params): string
+    {
+        $token = self::token($params);
+
+        return $token === '' ? '' : hash_hmac('sha256', 'proxmotion-verification', $token);
+    }
+
+    /**
+     * The idempotency key of a sensitive action. Called last, right before the
+     * action is sent, with everything the action does: a customer's code counts
+     * for exactly that.
+     *
+     * @param array<string, mixed> $parameters
+     */
+    private function authorize(string $operation, array $parameters, bool $repeatable = true): string
+    {
+        if (!$this->verified) {
+            return $this->idempotencyKey($operation);
+        }
+
+        if ($this->stepUp === null) {
+            throw new ApiException($this->lang->get('verify_unavailable'));
+        }
+
+        $server = $this->requireServer();
+
+        // No code for an action Proxmotion would refuse anyway.
+        if (isset($server['maintenance']) && is_array($server['maintenance']) && !empty($server['maintenance']['active'])) {
+            throw new ApiException('Down for maintenance.', 503, [], ['error' => 'maintenance', 'maintenance' => $server['maintenance']]);
+        }
+
+        try {
+            return $this->stepUp->authorize($operation, ['server' => (string) $server['id']] + $parameters, $repeatable);
+        } catch (VerificationRequired $e) {
+            throw $e;
+        } catch (ApiException $e) {
+            throw $e;
+        } catch (Exception $e) {
+            // Its message may hold the SQL with the values of the challenge.
+            if (function_exists('logModuleCall')) {
+                logModuleCall('proxmotion', 'verification', $operation, 'The challenge could not be stored or read (' . get_class($e) . ').');
+            }
+
+            throw new ApiException($this->lang->get('verify_unavailable'));
+        }
     }
 
     public function client(): ApiClient
@@ -298,9 +369,26 @@ class Module
         }
 
         $server = $this->requireActiveServer();
-        $this->client->resetPassword((string) $server['id'], $password, $this->idempotencyKey('password'));
+        $this->client->resetPassword((string) $server['id'], $password, $this->authorize('password-change', ['password' => $password]));
 
         return 'success';
+    }
+
+    /**
+     * The password change of the client area once its code was entered: WHMCS's
+     * own form cannot carry the code, so the service gets the password here.
+     */
+    public function setPassword(string $password): string
+    {
+        $this->params['password'] = $password;
+        $this->client->addSecret($password);
+        $result = $this->changePassword();
+
+        if ($result === 'success') {
+            $this->storePassword($password);
+        }
+
+        return $result;
     }
 
     /**
@@ -345,7 +433,8 @@ class Module
     public function power(string $action): string
     {
         $server = $this->requireActiveServer();
-        $this->client->power((string) $server['id'], $action, $this->idempotencyKey('power-' . $action));
+        $key = $action === 'stop' || $action === 'reboot' ? $this->authorize('power-' . $action, []) : $this->idempotencyKey('power-' . $action);
+        $this->client->power((string) $server['id'], $action, $key);
 
         return 'success';
     }
@@ -366,7 +455,7 @@ class Module
     public function resetPassword(): string
     {
         $server = $this->requireActiveServer();
-        $task = $this->client->resetPassword((string) $server['id'], null, $this->idempotencyKey('password'));
+        $task = $this->client->resetPassword((string) $server['id'], null, $this->authorize('password-reset', []));
 
         if ($this->waitFor($task)) {
             $this->storePassword($this->client->fetchPassword((string) $server['id']));
@@ -417,7 +506,8 @@ class Module
         $id = (string) $server['id'];
 
         // The new system keeps the server's keys (docs/adr/0049); a typed key joins them.
-        $this->client->reinstall($id, $osTemplate, $sshKey === '' ? null : $this->keysWith($id, $sshKey), $app === '' ? null : $app, $this->idempotencyKey('reinstall'));
+        $keys = $sshKey === '' ? null : $this->keysWith($id, $sshKey);
+        $this->client->reinstall($id, $osTemplate, $keys, $app === '' ? null : $app, $this->authorize('reinstall', ['os_template' => $osTemplate, 'keys' => $keys, 'app' => $app]));
 
         return 'success';
     }
@@ -577,7 +667,7 @@ class Module
                 }
             }
 
-            $this->client->applyFirewallRuleset($id, $ruleset, $mode, $this->idempotencyKey('firewall-ruleset'));
+            $this->client->applyFirewallRuleset($id, $ruleset, $mode, $this->authorize('firewall', ['ruleset' => $ruleset, 'mode' => $mode]));
 
             return 'success';
         }
@@ -592,11 +682,18 @@ class Module
 
         $index = isset($input['index']) && is_scalar($input['index']) && is_numeric($input['index']) ? (int) $input['index'] : -1;
 
+        // Changes that may lock somebody out need a code; opening something does not.
+        $restricts = false;
+
         if ($op === 'policy') {
+            $restricts = self::inputString($input, 'default_policy') === 'drop';
             $policy = self::inputString($input, 'default_policy') === 'drop' ? 'drop' : 'accept';
         } elseif ($op === 'add') {
-            $rules[] = self::ruleFromForm($input);
+            $rule = self::ruleFromForm($input);
+            $restricts = $rule['action'] === 'drop';
+            $rules[] = $rule;
         } elseif ($op === 'delete' && isset($rules[$index])) {
+            $restricts = $rules[$index]['action'] !== 'drop';
             array_splice($rules, $index, 1);
         } elseif (($op === 'up' || $op === 'down') && isset($rules[$index])) {
             $other = $op === 'up' ? $index - 1 : $index + 1;
@@ -605,6 +702,7 @@ class Module
                 return 'success';
             }
 
+            $restricts = $rules[$index]['action'] !== $rules[$other]['action'];
             $moved = $rules[$index];
             $rules[$index] = $rules[$other];
             $rules[$other] = $moved;
@@ -612,7 +710,7 @@ class Module
             return $this->lang->get('firewall_unknown');
         }
 
-        $this->client->updateFirewall($id, $policy, $rules, $this->idempotencyKey('firewall'));
+        $this->client->updateFirewall($id, $policy, $rules, $restricts ? $this->authorize('firewall', ['policy' => $policy, 'rules' => $rules]) : $this->idempotencyKey('firewall'));
 
         return 'success';
     }
@@ -666,7 +764,7 @@ class Module
             return $this->lang->get('ssh_key_unknown');
         }
 
-        $this->client->updateSshKeys($id, $keys, $this->idempotencyKey('ssh-keys'));
+        $this->client->updateSshKeys($id, $keys, $this->authorize('ssh-keys', ['keys' => $keys]));
 
         return 'success';
     }
@@ -685,9 +783,9 @@ class Module
             $label = self::trimmedInput($input, 'label');
             $this->client->createSnapshot((string) $this->requireActiveServer()['id'], $label, $this->idempotencyKey('snapshot'));
         } elseif ($op === 'rollback' && $snapshot !== '') {
-            $this->client->rollbackSnapshot((string) $this->requireActiveServer()['id'], $snapshot, $this->idempotencyKey('snapshot-rollback'));
+            $this->client->rollbackSnapshot((string) $this->requireActiveServer()['id'], $snapshot, $this->authorize('snapshot-rollback', ['snapshot' => $snapshot]));
         } elseif ($op === 'delete' && $snapshot !== '') {
-            $this->client->deleteSnapshot((string) $this->requireServer()['id'], $snapshot, $this->idempotencyKey('snapshot-delete'));
+            $this->client->deleteSnapshot((string) $this->requireServer()['id'], $snapshot, $this->authorize('snapshot-delete', ['snapshot' => $snapshot]));
         } else {
             return $this->lang->get('snapshot_unknown');
         }
@@ -719,9 +817,9 @@ class Module
         } elseif ($op === 'export' && $backup !== '' && self::trimmedInput($input, 'target') !== '') {
             $this->client->exportBackup((string) $this->requireActiveServer()['id'], $backup, self::trimmedInput($input, 'target'), $this->idempotencyKey('backup-export'));
         } elseif ($op === 'restore' && $backup !== '') {
-            $this->client->restoreBackup((string) $this->requireActiveServer()['id'], $backup, $this->idempotencyKey('backup-restore'));
+            $this->client->restoreBackup((string) $this->requireActiveServer()['id'], $backup, $this->authorize('backup-restore', ['backup' => $backup]));
         } elseif ($op === 'delete' && $backup !== '') {
-            $this->client->deleteBackup((string) $this->requireServer()['id'], $backup, $this->idempotencyKey('backup-delete'));
+            $this->client->deleteBackup((string) $this->requireServer()['id'], $backup, $this->authorize('backup-delete', ['backup' => $backup]));
         } else {
             return $this->lang->get('backup_unknown');
         }
@@ -738,7 +836,16 @@ class Module
     {
         $backup = self::trimmedInput($input, 'backup');
 
-        return $backup === '' ? '' : $this->client->backupDownloadLink((string) $this->requireActiveServer()['id'], $backup, self::trimmedInput($input, 'export'));
+        if ($backup === '') {
+            return '';
+        }
+
+        $id = (string) $this->requireActiveServer()['id'];
+        $export = self::trimmedInput($input, 'export');
+        // A link is made anew each time, so a code is good for one.
+        $this->authorize('backup-download', ['backup' => $backup, 'export' => $export], false);
+
+        return $this->client->backupDownloadLink($id, $backup, $export);
     }
 
     /**
@@ -805,7 +912,7 @@ class Module
             return $this->lang->get('app_installation_required');
         }
 
-        $this->client->uninstallApp((string) $server['id'], $installation, $this->idempotencyKey('app-uninstall'));
+        $this->client->uninstallApp((string) $server['id'], $installation, $this->authorize('app-uninstall', ['installation' => $installation]));
 
         return 'success';
     }
@@ -824,7 +931,8 @@ class Module
             return $this->lang->get('app_installation_required');
         }
 
-        $this->client->upgradeApp((string) $server['id'], $installation, $this->filledInputs($input), $this->idempotencyKey('app-upgrade'));
+        $inputs = $this->filledInputs($input);
+        $this->client->upgradeApp((string) $server['id'], $installation, $inputs, $this->authorize('app-upgrade', ['installation' => $installation, 'inputs' => $inputs]));
 
         return 'success';
     }
@@ -849,7 +957,9 @@ class Module
             return $this->lang->get('app_action_required');
         }
 
-        $this->client->runAppAction((string) $server['id'], $installation, $action, $this->filledInputs($input), $this->idempotencyKey('app-action'));
+        $inputs = $this->filledInputs($input);
+        // Proxmotion's API does not say which actions destroy or change access, so all of them count.
+        $this->client->runAppAction((string) $server['id'], $installation, $action, $inputs, $this->authorize('app-action', ['installation' => $installation, 'action' => $action, 'inputs' => $inputs]));
 
         return 'success';
     }
@@ -941,6 +1051,7 @@ class Module
             'server' => null,
             'error' => null,
             'maintenance' => null,
+            'verification' => null,
             'usage' => null,
             'osTemplates' => [],
             'apps' => [],
