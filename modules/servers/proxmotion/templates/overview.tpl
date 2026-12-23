@@ -40,10 +40,20 @@
     {/foreach}
 {/function}
 
+{* Customer actions are paused during maintenance (docs/adr/0078); Proxmotion refuses them as well. *}
+{if $pmx.maintenance}{assign var="pmxPaused" value=" disabled"}{else}{assign var="pmxPaused" value=""}{/if}
+
 <div class="proxmotion">
+    {if $pmx.maintenance}
+        <div class="alert alert-warning">
+            {$pmx.maintenance.notice|escape}
+            {if $pmx.maintenance.message}<br>{$pmx.maintenance.message|escape|nl2br}{/if}
+        </div>
+    {/if}
+
     {if $pmx.error}
         <div class="alert alert-warning">{$pmx.error|escape}</div>
-    {else}
+    {elseif $pmx.server}
         {assign var="server" value=$pmx.server}
 
         {if $server.busy}
@@ -72,7 +82,7 @@
                                     <input type="hidden" name="token" value="{$token}">
                                     <input type="text" name="hostname" class="form-control input-sm" value="{$server.hostname|escape}" required>
                                     <label class="checkbox-inline" title="{$pmx.lang.hostname_reboot_hint|escape}"><input type="checkbox" name="reboot" value="1"> {$pmx.lang.hostname_reboot|escape}</label>
-                                    <button type="submit" class="btn btn-default btn-sm">{$pmx.lang.change_hostname|escape}</button>
+                                    <button type="submit"{$pmxPaused} class="btn btn-default btn-sm">{$pmx.lang.change_hostname|escape}</button>
                                 </form>
                             {else}
                                 <code>{$server.hostname|escape}</code>
@@ -137,7 +147,7 @@
                                         <input type="hidden" name="token" value="{$token}">
                                         <input type="hidden" name="address" value="{$address.address|escape}">
                                         <input type="text" name="hostname" class="form-control input-sm" value="{$address.ptr|escape}" placeholder="{$pmx.lang.reverse_dns|escape}" title="{$pmx.lang.reverse_dns_hint|escape}">
-                                        <button type="submit" class="btn btn-default btn-sm">{$pmx.lang.set_reverse_dns|escape}</button>
+                                        <button type="submit"{$pmxPaused} class="btn btn-default btn-sm">{$pmx.lang.set_reverse_dns|escape}</button>
                                     </form>
                                 {elseif $address.ptr}
                                     {$address.ptr|escape}
@@ -190,31 +200,31 @@
                     {if $server.power != 'running'}
                         <form method="post" action="{$pmxAction}Start" style="display: inline;">
                             <input type="hidden" name="token" value="{$token}">
-                            <button type="submit" class="btn btn-success">{$pmx.lang.start|escape}</button>
+                            <button type="submit"{$pmxPaused} class="btn btn-success">{$pmx.lang.start|escape}</button>
                         </form>
                     {else}
                         <form method="post" action="{$pmxAction}Reboot" style="display: inline;">
                             <input type="hidden" name="token" value="{$token}">
-                            <button type="submit" class="btn btn-default">{$pmx.lang.reboot|escape}</button>
+                            <button type="submit"{$pmxPaused} class="btn btn-default">{$pmx.lang.reboot|escape}</button>
                         </form>
                         <form method="post" action="{$pmxAction}Shutdown" style="display: inline;">
                             <input type="hidden" name="token" value="{$token}">
-                            <button type="submit" class="btn btn-default">{$pmx.lang.shutdown|escape}</button>
+                            <button type="submit"{$pmxPaused} class="btn btn-default">{$pmx.lang.shutdown|escape}</button>
                         </form>
                         <form method="post" action="{$pmxAction}Stop" style="display: inline;" onsubmit="return confirm('{$pmx.lang.stop_confirm|escape:'javascript'|escape}');">
                             <input type="hidden" name="token" value="{$token}">
-                            <button type="submit" class="btn btn-danger">{$pmx.lang.stop|escape}</button>
+                            <button type="submit"{$pmxPaused} class="btn btn-danger">{$pmx.lang.stop|escape}</button>
                         </form>
                     {/if}
                 </div>
                 <div class="btn-group" role="group">
                     <form method="post" action="{$pmxAction}Console" target="_blank" rel="noopener" style="display: inline;">
                         <input type="hidden" name="token" value="{$token}">
-                        <button type="submit" class="btn btn-primary">{$pmx.lang.console|escape}</button>
+                        <button type="submit"{$pmxPaused} class="btn btn-primary">{$pmx.lang.console|escape}</button>
                     </form>
                     <form method="post" action="{$pmxAction}ResetPassword" style="display: inline;" onsubmit="return confirm('{$pmx.lang.reset_password_confirm|escape:'javascript'|escape}');">
                         <input type="hidden" name="token" value="{$token}">
-                        <button type="submit" class="btn btn-default">{$pmx.lang.reset_password|escape}</button>
+                        <button type="submit"{$pmxPaused} class="btn btn-default">{$pmx.lang.reset_password|escape}</button>
                     </form>
                 </div>
             </div>
@@ -236,7 +246,7 @@
                     <input type="hidden" name="op" value="policy">
                     <input type="hidden" name="state_hash" value="{$firewall.hash|escape}">
                     <input type="hidden" name="default_policy" value="{if $firewall.blocks}accept{else}drop{/if}">
-                    <button type="submit" class="btn btn-{if $firewall.blocks}default{else}primary{/if} btn-sm">{if $firewall.blocks}{$pmx.lang.firewall_allow_rest|escape}{else}{$pmx.lang.firewall_block_rest|escape}{/if}</button>
+                    <button type="submit"{$pmxPaused} class="btn btn-{if $firewall.blocks}default{else}primary{/if} btn-sm">{if $firewall.blocks}{$pmx.lang.firewall_allow_rest|escape}{else}{$pmx.lang.firewall_block_rest|escape}{/if}</button>
                 </form>
 
                 <table class="table table-condensed">
@@ -265,7 +275,7 @@
                                             <input type="hidden" name="op" value="up">
                                             <input type="hidden" name="index" value="{$rule.index|escape}">
                                             <input type="hidden" name="state_hash" value="{$firewall.hash|escape}">
-                                            <button type="submit" class="btn btn-default btn-xs">{$pmx.lang.firewall_up|escape}</button>
+                                            <button type="submit"{$pmxPaused} class="btn btn-default btn-xs">{$pmx.lang.firewall_up|escape}</button>
                                         </form>
                                     {/if}
                                     {if !$rule.last}
@@ -274,7 +284,7 @@
                                             <input type="hidden" name="op" value="down">
                                             <input type="hidden" name="index" value="{$rule.index|escape}">
                                             <input type="hidden" name="state_hash" value="{$firewall.hash|escape}">
-                                            <button type="submit" class="btn btn-default btn-xs">{$pmx.lang.firewall_down|escape}</button>
+                                            <button type="submit"{$pmxPaused} class="btn btn-default btn-xs">{$pmx.lang.firewall_down|escape}</button>
                                         </form>
                                     {/if}
                                     <form method="post" action="{$pmxAction}Firewall" style="display: inline;" onsubmit="return confirm('{$pmx.lang.firewall_delete_confirm|escape:'javascript'|escape}');">
@@ -282,7 +292,7 @@
                                         <input type="hidden" name="op" value="delete">
                                         <input type="hidden" name="index" value="{$rule.index|escape}">
                                         <input type="hidden" name="state_hash" value="{$firewall.hash|escape}">
-                                        <button type="submit" class="btn btn-danger btn-xs">{$pmx.lang.firewall_delete|escape}</button>
+                                        <button type="submit"{$pmxPaused} class="btn btn-danger btn-xs">{$pmx.lang.firewall_delete|escape}</button>
                                     </form>
                                 </td>
                             </tr>
@@ -309,7 +319,7 @@
                     <input type="text" name="port" class="form-control input-sm" placeholder="{$pmx.lang.firewall_port|escape}" title="{$pmx.lang.firewall_port_hint|escape}" size="11" maxlength="11">
                     <input type="text" name="source" class="form-control input-sm" placeholder="{$pmx.lang.firewall_anywhere|escape}" title="{$pmx.lang.firewall_source_hint|escape}" maxlength="64">
                     <input type="text" name="comment" class="form-control input-sm" placeholder="{$pmx.lang.firewall_comment|escape}" maxlength="60">
-                    <button type="submit" class="btn btn-default btn-sm">{$pmx.lang.firewall_add|escape}</button>
+                    <button type="submit"{$pmxPaused} class="btn btn-default btn-sm">{$pmx.lang.firewall_add|escape}</button>
                 </form>
 
                 {if $firewall.rulesets}
@@ -327,7 +337,7 @@
                             <option value="replace">{$pmx.lang.firewall_ruleset_replace|escape}</option>
                             <option value="append">{$pmx.lang.firewall_ruleset_append|escape}</option>
                         </select>
-                        <button type="submit" class="btn btn-default btn-sm">{$pmx.lang.firewall_ruleset_apply|escape}</button>
+                        <button type="submit"{$pmxPaused} class="btn btn-default btn-sm">{$pmx.lang.firewall_ruleset_apply|escape}</button>
                     </form>
                 {/if}
 
@@ -360,13 +370,13 @@
                                         <input type="hidden" name="token" value="{$token}">
                                         <input type="hidden" name="op" value="rollback">
                                         <input type="hidden" name="snapshot" value="{$snapshot.id|escape}">
-                                        <button type="submit" class="btn btn-warning btn-xs">{$pmx.lang.snapshot_rollback|escape}</button>
+                                        <button type="submit"{$pmxPaused} class="btn btn-warning btn-xs">{$pmx.lang.snapshot_rollback|escape}</button>
                                     </form>
                                     <form method="post" action="{$pmxAction}Snapshots" style="display: inline;" onsubmit="return confirm('{$pmx.lang.snapshot_delete_confirm|escape:'javascript'|escape}');">
                                         <input type="hidden" name="token" value="{$token}">
                                         <input type="hidden" name="op" value="delete">
                                         <input type="hidden" name="snapshot" value="{$snapshot.id|escape}">
-                                        <button type="submit" class="btn btn-danger btn-xs">{$pmx.lang.snapshot_delete|escape}</button>
+                                        <button type="submit"{$pmxPaused} class="btn btn-danger btn-xs">{$pmx.lang.snapshot_delete|escape}</button>
                                     </form>
                                 </td>
                             </tr>
@@ -380,7 +390,7 @@
                         <input type="hidden" name="token" value="{$token}">
                         <input type="hidden" name="op" value="take">
                         <input type="text" name="label" class="form-control input-sm" maxlength="64" placeholder="{$pmx.lang.snapshot_label|escape}">
-                        <button type="submit" class="btn btn-default btn-sm">{$pmx.lang.snapshot_take|escape}</button>
+                        <button type="submit"{$pmxPaused} class="btn btn-default btn-sm">{$pmx.lang.snapshot_take|escape}</button>
                     </form>
                 {/if}
             {/if}
@@ -413,14 +423,14 @@
                                             <input type="hidden" name="token" value="{$token}">
                                             <input type="hidden" name="op" value="restore">
                                             <input type="hidden" name="backup" value="{$backup.id|escape}">
-                                            <button type="submit" class="btn btn-warning btn-xs">{$pmx.lang.backup_restore|escape}</button>
+                                            <button type="submit"{$pmxPaused} class="btn btn-warning btn-xs">{$pmx.lang.backup_restore|escape}</button>
                                         </form>
                                     {/if}
                                     <form method="post" action="{$pmxAction}Backups" style="display: inline;" onsubmit="return confirm('{$pmx.lang.backup_delete_confirm|escape:'javascript'|escape}');">
                                         <input type="hidden" name="token" value="{$token}">
                                         <input type="hidden" name="op" value="delete">
                                         <input type="hidden" name="backup" value="{$backup.id|escape}">
-                                        <button type="submit" class="btn btn-danger btn-xs">{$pmx.lang.snapshot_delete|escape}</button>
+                                        <button type="submit"{$pmxPaused} class="btn btn-danger btn-xs">{$pmx.lang.snapshot_delete|escape}</button>
                                     </form>
                                 </td>
                             </tr>
@@ -434,7 +444,7 @@
                         <input type="hidden" name="token" value="{$token}">
                         <input type="hidden" name="op" value="take">
                         <input type="text" name="label" class="form-control input-sm" maxlength="64" placeholder="{$pmx.lang.snapshot_label|escape}">
-                        <button type="submit" class="btn btn-default btn-sm">{$pmx.lang.backup_take|escape}</button>
+                        <button type="submit"{$pmxPaused} class="btn btn-default btn-sm">{$pmx.lang.backup_take|escape}</button>
                     </form>
                 {/if}
             {/if}
@@ -455,7 +465,7 @@
                                         <input type="hidden" name="op" value="delete">
                                         <input type="hidden" name="state_hash" value="{$pmx.sshKeys.hash|escape}">
                                         <input type="hidden" name="fingerprint" value="{$sshKey.fingerprint|escape}">
-                                        <button type="submit" class="btn btn-danger btn-xs">{$pmx.lang.ssh_key_delete|escape}</button>
+                                        <button type="submit"{$pmxPaused} class="btn btn-danger btn-xs">{$pmx.lang.ssh_key_delete|escape}</button>
                                     </form>
                                 </td>
                             </tr>
@@ -473,7 +483,7 @@
                             <label for="pmx-ssh-key">{$pmx.lang.ssh_key_add_label|escape}</label>
                             <textarea id="pmx-ssh-key" name="public_key" class="form-control" rows="3" required placeholder="ssh-ed25519 AAAA... user@host" style="font-family: monospace;"></textarea>
                         </div>
-                        <button type="submit" class="btn btn-default btn-sm">{$pmx.lang.ssh_key_add|escape}</button>
+                        <button type="submit"{$pmxPaused} class="btn btn-default btn-sm">{$pmx.lang.ssh_key_add|escape}</button>
                     </form>
                 {/if}
             {/if}
@@ -515,7 +525,7 @@
                     <div class="checkbox">
                         <label><input type="checkbox" name="confirm" value="1" required> {$pmx.lang.reinstall_confirm|escape}</label>
                     </div>
-                    <button type="submit" class="btn btn-danger">{$pmx.lang.reinstall_submit|escape}</button>
+                    <button type="submit"{$pmxPaused} class="btn btn-danger">{$pmx.lang.reinstall_submit|escape}</button>
                 </form>
                 {/if}
             {/if}
@@ -549,7 +559,7 @@
                                         <form method="post" action="{$pmxAction}RetryApp" class="form-inline">
                                             <input type="hidden" name="token" value="{$token}">
                                             <input type="hidden" name="installation" value="{$installation.id|escape}">
-                                            <button type="submit" class="btn btn-default btn-sm">{$pmx.lang.app_retry|escape}</button>
+                                            <button type="submit"{$pmxPaused} class="btn btn-default btn-sm">{$pmx.lang.app_retry|escape}</button>
                                         </form>
                                     {/if}
                                     {if !$installation.runBusy}
@@ -560,7 +570,7 @@
                                                 <input type="hidden" name="app_action" value="{$appAction.key|escape}">
                                                 <strong>{$appAction.label|escape}</strong>
                                                 {pmx_app_inputs inputs=$appAction.inputs prefix="pmx-action-{$installation.id}-{$appAction.key}"}
-                                                <button type="submit" class="btn btn-default btn-sm">{$pmx.lang.app_run_submit|escape}</button>
+                                                <button type="submit"{$pmxPaused} class="btn btn-default btn-sm">{$pmx.lang.app_run_submit|escape}</button>
                                             </form>
                                         {/foreach}
                                         {if $installation.upgrade}
@@ -568,14 +578,14 @@
                                                 <input type="hidden" name="token" value="{$token}">
                                                 <input type="hidden" name="installation" value="{$installation.id|escape}">
                                                 {pmx_app_inputs inputs=$installation.upgrade.inputs prefix="pmx-upgrade-{$installation.id}"}
-                                                <button type="submit" class="btn btn-primary btn-sm">{$installation.upgrade.label|escape}</button>
+                                                <button type="submit"{$pmxPaused} class="btn btn-primary btn-sm">{$installation.upgrade.label|escape}</button>
                                             </form>
                                         {/if}
                                         {if $installation.canUninstall}
                                             <form method="post" action="{$pmxAction}UninstallApp" class="form-inline" onsubmit="return confirm('{$pmx.lang.app_uninstall_confirm|escape:'javascript'|escape}');">
                                                 <input type="hidden" name="token" value="{$token}">
                                                 <input type="hidden" name="installation" value="{$installation.id|escape}">
-                                                <button type="submit" class="btn btn-danger btn-sm">{$pmx.lang.app_uninstall|escape}</button>
+                                                <button type="submit"{$pmxPaused} class="btn btn-danger btn-sm">{$pmx.lang.app_uninstall|escape}</button>
                                             </form>
                                         {/if}
                                     {else}
@@ -630,7 +640,7 @@
                         <input type="hidden" name="app" value="{$app.id|escape}">
                         <p><strong>{$app.name|escape}</strong> <span class="text-muted">{$app.description|escape}</span></p>
                         {pmx_app_inputs inputs=$app.inputs prefix="pmx-app-{$app.id}"}
-                        <button type="submit" class="btn btn-primary btn-sm">{$pmx.lang.app_install_submit|escape}</button>
+                        <button type="submit"{$pmxPaused} class="btn btn-primary btn-sm">{$pmx.lang.app_install_submit|escape}</button>
                     </form>
                     {/if}
                 {/foreach}

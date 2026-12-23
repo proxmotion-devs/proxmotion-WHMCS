@@ -136,13 +136,18 @@ function proxmotion_options(array $items)
  *
  * @param array<string, mixed> $params
  * @param callable(Module): string $command
+ * @param bool $customer whether a customer reads the message
  */
-function proxmotion_run(array $params, callable $command): string
+function proxmotion_run(array $params, callable $command, bool $customer = false): string
 {
+    $module = null;
+
     try {
-        return $command(Module::fromParams($params));
+        $module = Module::fromParams($params);
+
+        return $command($module);
     } catch (ApiException $e) {
-        return $e->describe();
+        return $customer && $module !== null ? $module->customerMessage($e) : $e->describe();
     } catch (Exception $e) {
         logModuleCall('proxmotion', 'error', '', $e->getMessage(), '', []);
 
@@ -185,7 +190,9 @@ function proxmotion_signedInClient(): int
  */
 function proxmotion_runClientPost(array $params, callable $command): string
 {
-    if (!proxmotion_isStaff(defined('ADMINAREA'), defined('APICALL'))) {
+    $customer = !proxmotion_isStaff(defined('ADMINAREA'), defined('APICALL'));
+
+    if ($customer) {
         $method = isset($_SERVER['REQUEST_METHOD']) ? strtoupper((string) $_SERVER['REQUEST_METHOD']) : 'GET';
 
         if ($method !== 'POST') {
@@ -197,7 +204,7 @@ function proxmotion_runClientPost(array $params, callable $command): string
         }
     }
 
-    return proxmotion_run($params, $command);
+    return proxmotion_run($params, $command, $customer);
 }
 
 /**
@@ -426,7 +433,7 @@ function proxmotion_DownloadAppFile(array $params): string
         );
 
         return 'success';
-    });
+    }, true);
 
     if ($error !== 'success' || $file === null) {
         return $error !== 'success' ? $error : Module::fromParams($params)->lang()->get('file_unavailable');

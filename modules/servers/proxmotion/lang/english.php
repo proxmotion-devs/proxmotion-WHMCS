@@ -45,6 +45,8 @@ return [
     'suspended_usage' => 'The server is suspended because it used more resources than allowed for too long. Please contact support.',
     'not_found' => 'The server of this service was not found. Please contact support.',
     'unavailable' => 'The server details cannot be shown right now. Please try again later.',
+    'maintenance' => 'Actions on your server are paused because of maintenance. Please try again later.',
+    'maintenance_until' => 'Actions on your server are paused because of maintenance until :time.',
     'start' => 'Start',
     'shutdown' => 'Shut down',
     'reboot' => 'Reboot',
