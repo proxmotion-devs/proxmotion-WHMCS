@@ -314,6 +314,8 @@ All of this is set in Proxmotion; WHMCS needs nothing but the token with `server
 
 - **Taking and restoring:** mark a storage *Use for backups* on the cluster's page and give
   the package backup slots (or order them with the `backups` option).
+  A server gets its slots when it is ordered or changed: after raising a package's slots,
+  run **Change Package** once on the admin page of each service that already has a server.
 - **Downloading:** the panel must be able to read the archives. Set up and **Test** the
   *Backup reader* of that storage, as Proxmotion's
   [guide on backup exports](https://github.com/proxmotion-devs/proxmotion/blob/main/docs/guides/backup-exports.md)
