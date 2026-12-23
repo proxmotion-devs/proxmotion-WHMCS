@@ -12,6 +12,9 @@ class Module
     /** Waits for a password reset to finish before showing the new password. */
     const RESET_WAIT_SECONDS = 4;
 
+    /** How many of the newest backups the overview reads the exports of (Proxmotion allows 120 requests a minute). */
+    const BACKUPS_WITH_EXPORTS = 10;
+
     /** @var array<string, mixed> */
     private $params;
 
@@ -693,7 +696,7 @@ class Module
     }
 
     /**
-     * Take, restore or delete a backup (docs/adr/0051 §4); the form's "op" says which.
+     * Take, restore, delete or export a backup (docs/adr/0051 §4, 0074); the form's "op" says which.
      *
      * @param array<string, mixed> $input from the form
      */
@@ -703,8 +706,18 @@ class Module
         $backup = self::trimmedInput($input, 'backup');
 
         if ($op === 'take') {
-            $label = self::trimmedInput($input, 'label');
-            $this->client->createBackup((string) $this->requireActiveServer()['id'], $label, $this->idempotencyKey('backup'));
+            $id = (string) $this->requireActiveServer()['id'];
+            $current = $this->client->backups($id);
+            $replaces = isset($current['replaces']['id']) ? (string) $current['replaces']['id'] : '';
+
+            // Full slots: only the backup the customer was warned about may be deleted for the new one.
+            if ($replaces !== '' && $replaces !== self::trimmedInput($input, 'replaces')) {
+                return $this->lang->get('backup_replaces_changed');
+            }
+
+            $this->client->createBackup($id, self::trimmedInput($input, 'label'), $this->idempotencyKey('backup'));
+        } elseif ($op === 'export' && $backup !== '' && self::trimmedInput($input, 'target') !== '') {
+            $this->client->exportBackup((string) $this->requireActiveServer()['id'], $backup, self::trimmedInput($input, 'target'), $this->idempotencyKey('backup-export'));
         } elseif ($op === 'restore' && $backup !== '') {
             $this->client->restoreBackup((string) $this->requireActiveServer()['id'], $backup, $this->idempotencyKey('backup-restore'));
         } elseif ($op === 'delete' && $backup !== '') {
@@ -714,6 +727,18 @@ class Module
         }
 
         return 'success';
+    }
+
+    /**
+     * The single-use link of a backup's download, or of its export (docs/adr/0074).
+     *
+     * @param array<string, mixed> $input from the form
+     */
+    public function backupDownloadUrl(array $input): string
+    {
+        $backup = self::trimmedInput($input, 'backup');
+
+        return $backup === '' ? '' : $this->client->backupDownloadLink((string) $this->requireActiveServer()['id'], $backup, self::trimmedInput($input, 'export'));
     }
 
     /**
@@ -986,7 +1011,14 @@ class Module
     {
         $maintenance = $e->maintenance();
 
-        return $maintenance === null ? $e->describe() : $this->presenter->presentMaintenance($maintenance)['notice'];
+        if ($maintenance !== null) {
+            return $this->presenter->presentMaintenance($maintenance)['notice'];
+        }
+
+        // Refusals whose message is only their code, or that need our words.
+        $known = ['backup_slots_full', 'backup_pinned', 'backup_export_unavailable', 'backup_export_not_ready', 'too_many_requests'];
+
+        return in_array($e->error(), $known, true) ? $this->lang->get($e->error()) : $e->describe();
     }
 
     /**
@@ -1039,6 +1071,19 @@ class Module
             }
         }
 
+        $backups = is_array($responses['backups']) && isset($responses['backups']['data']) && is_array($responses['backups']['data']) ? $responses['backups']['data'] : null;
+        $exportsOf = [];
+
+        // One read per backup, so only with somewhere to copy to and for the newest ones.
+        if ($backups !== null && !empty($backups['export_targets']) && isset($backups['backups']) && is_array($backups['backups'])) {
+            foreach (array_slice($backups['backups'], -self::BACKUPS_WITH_EXPORTS) as $index => $backup) {
+                if (is_array($backup) && isset($backup['id'])) {
+                    $exportsOf['exports_' . $index] = (string) $backup['id'];
+                    $wave2['exports_' . $index] = '/servers/' . $encodedId . '/backups/' . rawurlencode((string) $backup['id']) . '/exports';
+                }
+            }
+        }
+
         $wave2Responses = $wave2 === [] ? [] : $this->client->getMany($wave2);
 
         if (isset($wave2Responses['orderApps'])) {
@@ -1067,8 +1112,14 @@ class Module
             $vars['snapshots'] = $this->presenter->presentSnapshotsData($responses['snapshots']['data']);
         }
 
-        if (is_array($responses['backups']) && isset($responses['backups']['data']) && is_array($responses['backups']['data'])) {
-            $vars['backups'] = $this->presenter->presentBackupsData($responses['backups']['data']);
+        if ($backups !== null) {
+            $exports = [];
+
+            foreach ($exportsOf as $key => $backupId) {
+                $exports[$backupId] = self::listPayload($wave2Responses[$key]);
+            }
+
+            $vars['backups'] = $this->presenter->presentBackupsData($backups, $exports);
         }
 
         $vars['usage'] = $this->usageFrom($responses['usage'], $validRange);

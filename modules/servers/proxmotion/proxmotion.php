@@ -280,7 +280,7 @@ function proxmotion_AdminCustomButtonArray()
  */
 function proxmotion_ClientAreaAllowedFunctions()
 {
-    return ['Start', 'Shutdown', 'Reboot', 'Stop', 'Console', 'ResetPassword', 'Reinstall', 'SetRdns', 'ChangeHostname', 'InstallApp', 'RetryApp', 'CancelApp', 'UninstallApp', 'UpgradeApp', 'RunAppAction', 'DownloadAppFile', 'Firewall', 'SshKeys', 'Snapshots', 'Backups'];
+    return ['Start', 'Shutdown', 'Reboot', 'Stop', 'Console', 'ResetPassword', 'Reinstall', 'SetRdns', 'ChangeHostname', 'InstallApp', 'RetryApp', 'CancelApp', 'UninstallApp', 'UpgradeApp', 'RunAppAction', 'DownloadAppFile', 'Firewall', 'SshKeys', 'Snapshots', 'Backups', 'DownloadBackup'];
 }
 
 /**
@@ -510,22 +510,49 @@ function proxmotion_ChangeHostname(array $params): string
  */
 function proxmotion_Console(array $params): string
 {
+    return proxmotion_openPanelLink($params, 'console_unavailable', function (Module $module) {
+        return $module->consoleUrl();
+    });
+}
+
+/**
+ * Downloads a backup or its export: a one-time link from Proxmotion, valid for 60 seconds.
+ *
+ * @param array<string, mixed> $params
+ */
+function proxmotion_DownloadBackup(array $params): string
+{
+    return proxmotion_openPanelLink($params, 'backup_export_unavailable', function (Module $module) {
+        return $module->backupDownloadUrl($_POST);
+    });
+}
+
+/**
+ * Sends the customer's browser to a one-time link of the panel, or returns why not.
+ *
+ * @param array<string, mixed> $params
+ * @param string $unavailable the text without a usable link
+ * @param callable(Module): string $link
+ */
+function proxmotion_openPanelLink(array $params, string $unavailable, callable $link): string
+{
     $url = '';
-    $error = proxmotion_runClientPost($params, function (Module $module) use (&$url) {
-        $url = $module->consoleUrl();
+    $error = proxmotion_runClientPost($params, function (Module $module) use (&$url, $link) {
+        $url = $link($module);
 
         return 'success';
     });
 
-    if ($error !== 'success' || $url === '') {
-        return $error !== 'success' ? $error : Module::fromParams($params)->lang()->get('console_unavailable');
+    if ($error !== 'success') {
+        return $error;
     }
 
-    if (!proxmotion_isPanelUrl($url, Module::baseUrl($params))) {
-        return Module::fromParams($params)->lang()->get('console_unavailable');
+    if ($url === '' || !proxmotion_isPanelUrl($url, Module::baseUrl($params))) {
+        return Module::fromParams($params)->lang()->get($unavailable);
     }
 
     header('Cache-Control: no-store');
+    header('Referrer-Policy: no-referrer');
     header('Location: ' . $url, true, 302);
     exit;
 }

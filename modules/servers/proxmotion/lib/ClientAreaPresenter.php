@@ -127,9 +127,10 @@ class ClientAreaPresenter
 
     /**
      * @param array<string, mixed> $data
+     * @param array<string, list<array<string, mixed>>> $exports the exports of each backup, latest first
      * @return array<string, mixed>|null
      */
-    public function presentBackupsData(array $data): ?array
+    public function presentBackupsData(array $data, array $exports = []): ?array
     {
         $slots = isset($data['slots']) ? (int) $data['slots'] : 0;
 
@@ -138,9 +139,18 @@ class ClientAreaPresenter
         }
 
         $items = [];
+        $targets = [];
+
+        foreach (isset($data['export_targets']) && is_array($data['export_targets']) ? $data['export_targets'] : [] as $target) {
+            if (is_array($target) && isset($target['id'], $target['name'])) {
+                $targets[(string) $target['id']] = (string) $target['name'];
+            }
+        }
 
         foreach (isset($data['backups']) && is_array($data['backups']) ? $data['backups'] : [] as $backup) {
             if (is_array($backup) && isset($backup['id'])) {
+                $downloadable = isset($backup['downloadable']) && $backup['downloadable'] === true;
+                $ofBackup = isset($exports[(string) $backup['id']]) ? $exports[(string) $backup['id']] : [];
                 $items[] = [
                     'id' => (string) $backup['id'],
                     'label' => isset($backup['label']) && is_string($backup['label']) && $backup['label'] !== ''
@@ -151,22 +161,107 @@ class ClientAreaPresenter
                     'system' => isset($backup['os_template']) && is_string($backup['os_template']) ? $backup['os_template'] : '',
                     'restorable' => !isset($backup['restorable']) || $backup['restorable'] === true,
                     'reason' => isset($backup['unrestorable_reason']) && is_string($backup['unrestorable_reason']) ? $backup['unrestorable_reason'] : '',
+                    'downloadable' => $downloadable,
+                    'exports' => $this->presentExports($ofBackup),
+                    'exportTargets' => $downloadable ? self::freeTargets($targets, $ofBackup) : [],
                 ];
             }
         }
 
         $unavailable = isset($data['unavailable_reason']) && is_string($data['unavailable_reason']) ? $data['unavailable_reason'] : null;
-        $schedule = isset($data['schedule']) && in_array($data['schedule'], ['daily', 'weekly'], true) ? $data['schedule'] : null;
+        $schedule = isset($data['schedule']) && in_array($data['schedule'], ['daily', 'weekly', 'monthly'], true) ? $data['schedule'] : null;
         $next = isset($data['next_scheduled_at']) && is_string($data['next_scheduled_at']) ? self::panelTime($data['next_scheduled_at']) : '';
+        $replaces = isset($data['replaces']) && is_array($data['replaces']) && isset($data['replaces']['id']) ? $this->presentReplaced($data['replaces']) : null;
 
         return [
             'items' => $items,
             'count' => $this->lang->get('snapshots_count', ['count' => count($items), 'slots' => $slots]),
-            'canTake' => $unavailable === null && count($items) < $slots,
+            'canTake' => $unavailable === null && (count($items) < $slots || $replaces !== null),
+            'replaces' => $replaces,
             'unavailable' => $unavailable,
             'schedule' => $schedule === null ? '' : $this->lang->get('backups_schedule_' . $schedule),
             'next' => $schedule === null || $next === '' ? '' : $this->lang->get('backups_schedule_next', ['time' => $next]),
         ];
+    }
+
+    /**
+     * The automatic backup a new one deletes because the slots are full (docs/adr/0074 §1).
+     *
+     * @param array<string, mixed> $backup id, label, created_at
+     * @return array{id: string, warning: string, confirm: string}
+     */
+    private function presentReplaced(array $backup): array
+    {
+        $label = isset($backup['label']) && is_string($backup['label']) && $backup['label'] !== '' ? $backup['label'] : $this->lang->get('backup_scheduled');
+        $time = isset($backup['created_at']) && is_string($backup['created_at']) ? self::panelTime($backup['created_at']) : '';
+        // The label last: it is the customer's text and may hold a placeholder.
+        $warning = $this->lang->get('backup_replaces', ['time' => $time, 'label' => $label]);
+
+        return ['id' => (string) $backup['id'], 'warning' => $warning, 'confirm' => $warning . ' ' . $this->lang->get('backup_replaces_confirm')];
+    }
+
+    /**
+     * The copies of a backup worth showing: those that can be downloaded and
+     * the latest of each target, not the ones deleted since.
+     *
+     * @param list<array<string, mixed>> $exports latest first
+     * @return list<array<string, mixed>>
+     */
+    private function presentExports(array $exports): array
+    {
+        $shown = [];
+        $seen = [];
+
+        foreach ($exports as $export) {
+            $status = isset($export['status']) && is_string($export['status']) ? $export['status'] : '';
+            $target = isset($export['target']) && is_array($export['target']) ? $export['target'] : [];
+            $targetId = isset($target['id']) ? (string) $target['id'] : '';
+            $expires = isset($export['expires_at']) && is_string($export['expires_at']) ? $export['expires_at'] : '';
+            $ready = $status === 'completed' && ($expires === '' || strtotime($expires) > time());
+            $latest = !isset($seen[$targetId]);
+            $seen[$targetId] = true;
+
+            if (!isset($export['id']) || !($ready || ($latest && in_array($status, ['queued', 'running', 'failed'], true)))) {
+                continue;
+            }
+
+            $size = isset($export['size_bytes']) ? (int) $export['size_bytes'] : 0;
+            $done = isset($export['bytes_done']) ? (int) $export['bytes_done'] : 0;
+            $shown[] = [
+                'id' => (string) $export['id'],
+                'target' => isset($target['name']) ? (string) $target['name'] : '',
+                'status' => $this->lang->get('backup_export_' . $status, ['percent' => $size > 0 ? min(100, (int) floor($done * 100 / $size)) : 0]),
+                'failed' => $status === 'failed',
+                'ready' => $ready,
+                'expires' => $ready && $expires !== '' ? $this->lang->get('backup_export_expires', ['time' => self::panelTime($expires)]) : '',
+            ];
+        }
+
+        return $shown;
+    }
+
+    /**
+     * The targets a backup is not being copied to right now.
+     *
+     * @param array<string, string> $targets
+     * @param list<array<string, mixed>> $exports
+     * @return list<array{id: string, name: string}>
+     */
+    private static function freeTargets(array $targets, array $exports): array
+    {
+        foreach ($exports as $export) {
+            if (isset($export['status'], $export['target']['id']) && in_array($export['status'], ['queued', 'running'], true)) {
+                unset($targets[(string) $export['target']['id']]);
+            }
+        }
+
+        $free = [];
+
+        foreach ($targets as $id => $name) {
+            $free[] = ['id' => (string) $id, 'name' => $name];
+        }
+
+        return $free;
     }
 
     /**
